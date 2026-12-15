@@ -23,7 +23,7 @@
 2. Settings → Pages → Build and deployment → Source: **Deploy from a branch**, Branch: 이 앱이 있는 브랜치, 폴더 `/ (root)` → Save.
    몇 분 뒤 `https://<사용자명>.github.io/math_again/`에서 열린다.
 3. 기록 동기화는 둘 중 하나를 쓴다.
-   - **구글 로그인 (추천, 여러 사람이 쓸 때)**: 아래 "Firebase 설정"을 한 번 해 두면 상단 **로그인** 버튼으로 끝난다. 사람마다 자기 계정에 따로 저장된다.
+   - **구글 로그인 (추천, 여러 사람이 쓸 때)**: 아래 "Firebase 설정"을 한 번 해 두면 상단 **로그인** 버튼으로 끝난다. 허용 목록에 넣은 계정마다 따로 저장된다.
    - **Gist (고급)**: 아래처럼 각자 자기 GitHub 토큰을 넣는다.
 
 ### Firebase 설정 (구글 로그인, 한 번만)
@@ -34,18 +34,21 @@
 2. `console.firebase.google.com/project/<ID>/authentication/providers` → 시작하기 → 로그인 방법 → **Google** 사용 설정 → 지원 이메일 선택 → 저장.
 3. `console.firebase.google.com/project/<ID>/authentication/settings` → 승인된 도메인 → `<사용자명>.github.io` 추가.
 4. `console.firebase.google.com/project/<ID>/firestore` → 데이터베이스 만들기 → Standard, ID `(default)`, 위치 `asia-northeast3 (서울)`, 프로덕션 모드.
-5. Firestore → **규칙** 탭에 아래를 붙여 넣고 게시한다. 로그인한 사람이 자기 문서만 읽고 쓸 수 있다.
+5. Firestore → **규칙** 탭에 아래를 붙여 넣고 게시한다. **허용 목록에 넣은 구글 계정만** 기록을 저장할 수 있고, 각자 자기 문서만 읽고 쓴다. 사이트 주소가 공개라 누구나 로그인 버튼을 누를 수는 있지만, 목록에 없는 계정은 아무것도 저장·조회하지 못한다. 앱의 연동 안내에 메일을 입력하면 이 규칙을 만들어 준다(메일은 그 브라우저에만 남고 저장소에는 올라가지 않는다).
    ```
    rules_version = '2';
    service cloud.firestore {
      match /databases/{database}/documents {
        match /users/{uid} {
-         allow read, write: if request.auth != null && request.auth.uid == uid;
+         allow read, write: if request.auth != null
+           && request.auth.uid == uid
+           && request.auth.token.email_verified == true
+           && request.auth.token.email in ['내-메일@gmail.com'];
        }
      }
    }
    ```
-6. `console.firebase.google.com/project/<ID>/settings/general` → 내 앱 → 웹 앱(`</>`) 추가(호스팅은 체크하지 않는다) → 표시되는 `firebaseConfig` 객체를 `js/firebase-config.js`의 `null` 자리에 붙여 넣는다. 이 값은 공개돼도 되는 식별자이고, 접근 제한은 5번 규칙이 맡는다.
+6. `console.firebase.google.com/project/<ID>/settings/general` → 내 앱 → 웹 앱(`</>`) 추가(호스팅은 체크하지 않는다) → 표시되는 `firebaseConfig` 객체를 `js/firebase-config.js`의 `null` 자리에 붙여 넣는다. 이 값은 공개돼도 되는 식별자이고, 접근 제한은 5번 규칙이 맡는다. 무료(Spark) 요금제는 결제 수단이 없어서 한도를 넘어도 요금이 나가지 않는다.
 
 동작 방식:
 - 기록은 Firestore `users/{uid}` 문서의 `data` 필드(JSON 문자열)에 저장된다. 브라우저에도 그대로 저장되고, 변경 몇 초 뒤 계정으로 올라간다.

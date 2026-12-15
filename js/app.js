@@ -129,11 +129,17 @@
     if (!o.apiKey || !o.projectId || !o.authDomain) throw new Error('apiKey, authDomain, projectId가 보이지 않아. firebaseConfig 블록 전체를 붙여 줘');
     return o;
   }
-  const FB_RULES = `rules_version = '2';
+  // 보안 규칙: 허용한 구글 계정만, 자기 문서만 읽고 쓴다. 허용 목록은 저장소가 아니라 Firebase 콘솔의 규칙에만 들어간다.
+  const FB_ALLOW_KEY = 'mathAgain.fballow';
+  const parseEmails = (t) => (String(t || '').match(/[^\s,;'"\[\]]+@[^\s,;'"\[\]]+/g) || []).map((e) => e.toLowerCase());
+  const fbRules = (emails) => `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if request.auth != null
+        && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in [${(emails.length ? emails : ['내-메일@gmail.com']).map((e) => "'" + e + "'").join(', ')}];
     }
   }
 }`;
@@ -146,6 +152,7 @@ service cloud.firestore {
     const host = /^https?:$/.test(location.protocol) && location.hostname ? location.hostname : '<사용자명>.github.io';
     const copy = (txt) => '<button class="btn copy" data-copy="' + esc(txt) + '">복사</button>';
     const pid = fbPid();
+    const allow = parseEmails(localStorage.getItem(FB_ALLOW_KEY));
     const go = (path, label) => '<a class="btn go" data-fbpath="' + path + '" href="' + esc(fbLink(pid, path)) + '" target="_blank" rel="noopener">' + label + ' ↗</a>';
     return '<div class="guide-tip small"><b>폰에서 할 때:</b> 콘솔 메뉴는 왼쪽 위 ☰ 안에 숨어 있고, 메뉴 이름도 자주 바뀌어. 그래서 아래 단계마다 <b>바로가기 버튼</b>을 달아 뒀어. 그래도 화면이 불편하면 크롬 메뉴(⋮) → <b>데스크톱 사이트</b>를 켜.</div>'
       + '<ol class="guide">'
@@ -155,7 +162,11 @@ service cloud.firestore {
       + '<li><b>구글 로그인 켜기</b> ' + go('authentication/providers', '로그인 방법 열기') + '<br>처음이면 <b>시작하기</b>를 먼저 눌러. <b>로그인 방법(Sign-in method)</b> 탭 → 제공업체 목록에서 <b>Google</b> → <b>사용 설정</b> 스위치 켜기 → <b>프로젝트 지원 이메일</b>에서 네 메일 선택 → <b>저장</b>. 목록에 Google이 "사용 설정됨"으로 보이면 끝.</li>'
       + '<li><b>이 사이트 주소 허용하기</b> ' + go('authentication/settings', '인증 설정 열기') + '<br><b>설정(Settings)</b> 탭 → <b>승인된 도메인(Authorized domains)</b> → <b>도메인 추가</b> → <code>' + esc(host) + '</code> ' + copy(host) + ' 입력 → 추가. <span class="muted">(<code>https://</code>나 <code>/math_again</code>은 빼고 도메인만.)</span></li>'
       + '<li><b>데이터베이스 만들기</b> ' + go('firestore', 'Firestore 열기') + '<br><b>데이터베이스 만들기</b> → 에디션을 물으면 <b>Standard</b> → 데이터베이스 ID는 <code>(default)</code> 그대로 → 위치 <code>asia-northeast3 (Seoul)</code> (나중에 못 바꿔) → <b>프로덕션 모드</b>로 시작 → 만들기. 1분쯤 걸려.</li>'
-      + '<li><b>보안 규칙 넣기</b> — 같은 Firestore 화면의 <b>규칙(Rules)</b> 탭. 내용을 전부 지우고 아래를 붙여 넣은 뒤 <b>게시(Publish)</b>. 로그인한 사람이 <b>자기 기록만</b> 읽고 쓸 수 있게 하는 규칙이야. ' + copy(FB_RULES) + '<pre class="code">' + esc(FB_RULES) + '</pre></li>'
+      + '<li><b>보안 규칙 넣기 (허용한 계정만)</b> — 사이트 주소는 공개라서 누구나 구글 로그인 버튼을 누를 수는 있어. 그래도 이 규칙이 있으면 <b>아래 목록의 계정만</b> 기록을 저장할 수 있고, 각자 <b>자기 기록만</b> 읽고 써. 다른 사람은 로그인해도 아무것도 저장·조회하지 못해.'
+        + '<p>기록을 저장할 구글 계정 (여러 개면 쉼표로):<br><input id="fb-allow" value="' + esc(allow.join(', ')) + '" placeholder="내-메일@gmail.com, 가족@gmail.com" autocomplete="off" spellcheck="false"></p>'
+        + '<p class="muted small">이 칸의 메일은 이 브라우저에만 남고 저장소에는 올라가지 않아. 규칙을 만드는 데만 써.</p>'
+        + 'Firestore 화면의 <b>규칙(Rules)</b> 탭 → 내용을 전부 지우고 아래를 붙여 넣은 뒤 <b>게시(Publish)</b>. ' + copy(fbRules(allow)) + '<pre class="code" id="fb-rules">' + esc(fbRules(allow)) + '</pre>'
+        + '<p class="muted small">나중에 사람을 추가하거나 빼려면 목록만 고쳐서 다시 게시하면 돼.</p></li>'
       + '<li><b>웹 앱 등록하고 설정값 받기</b> ' + go('settings/general', '프로젝트 설정 열기') + '<br>아래쪽 <b>내 앱</b> → 웹 아이콘 <code>&lt;/&gt;</code> → 앱 닉네임 아무거나 → <b>Firebase 호스팅은 체크하지 마</b> → <b>앱 등록</b>. 화면에 나오는 <code>const firebaseConfig = { … };</code> 블록을 복사해서 아래 칸에 붙여 넣어. 이미 등록했다면 같은 화면 "내 앱"에서 <b>SDK 설정 및 구성 → 구성(Config)</b>을 고르면 다시 볼 수 있어.</li>'
       + '</ol>'
       + '<details class="small trouble"><summary>안 될 때 확인할 것</summary><ul>'
@@ -163,7 +174,7 @@ service cloud.firestore {
       + '<li><b>"이 로그인 방식이 꺼져 있어"</b> — 3단계에서 Google을 사용 설정하고 <b>저장</b>까지 눌렀는지.</li>'
       + '<li><b>로그인 창이 안 뜸</b> — 팝업이 막히면 페이지 전체가 구글 로그인으로 넘어갔다가 돌아와. 돌아온 뒤 몇 초 기다려 봐. 앱 속 브라우저(카톡 링크 등)에서는 구글이 로그인을 막으니 크롬·사파리로 열어.</li>'
       + '<li><b>"데이터베이스를 아직 안 만들었어"</b> — 5단계. 만든 직후라면 1~2분 뒤 다시.</li>'
-      + '<li><b>"권한 거부(403)"</b> — 6단계 규칙을 <b>게시</b>했는지. 규칙 반영엔 1분쯤 걸려.</li>'
+      + '<li><b>"이 계정은 기록 저장이 허용되지 않았어"</b> — 6단계 목록에 그 계정 메일이 있는지, 규칙을 <b>게시</b>했는지. 반영엔 1분쯤 걸려.</li>'
       + '<li><b>파일로 연 페이지</b>(<code>file://</code>)에서는 로그인이 안 돼. GitHub Pages 주소로 열어.</li>'
       + '<li>설정을 잘못 붙여 넣었으면 "연동 방법 다시 보기"의 <b>이 브라우저 설정 지우기</b>로 지우고 다시.</li>'
       + '</ul></details>';
@@ -180,7 +191,7 @@ service cloud.firestore {
       return null;
     }
     if (!r.ok) {
-      if (r.status === 403) throw new Error('Firestore 권한 거부(보안 규칙 확인) · 403');
+      if (r.status === 403) throw new Error('이 계정은 기록 저장이 허용되지 않았어 (Firestore 보안 규칙의 허용 목록 확인) · 403');
       throw new Error('Firestore 응답 ' + r.status);
     }
     return r.json();
@@ -810,6 +821,15 @@ service cloud.firestore {
         else b.textContent = '직접 선택해 복사해 줘';
       };
     });
+    const allowIn = document.getElementById('fb-allow');
+    if (allowIn) allowIn.oninput = () => {
+      const em = parseEmails(allowIn.value);
+      if (em.length) localStorage.setItem(FB_ALLOW_KEY, em.join(',')); else localStorage.removeItem(FB_ALLOW_KEY);
+      const r = fbRules(em);
+      document.getElementById('fb-rules').textContent = r;
+      const btn = document.getElementById('fb-rules').previousElementSibling;
+      if (btn && btn.dataset.copy !== undefined) btn.dataset.copy = r;
+    };
     const pidIn = document.getElementById('fb-pid');
     if (pidIn) pidIn.oninput = () => {
       // 주소 전체를 붙여 넣어도 ID만 뽑는다
