@@ -428,7 +428,7 @@
     const ps = S.problems[pid(tid, i)] || { attempts: [], work: '' };
     const lr = ps.attempts.length ? ps.attempts[ps.attempts.length - 1].result : null;
     let h = '<div class="box problem' + (lr ? ' r-' + lr : '') + '" data-p="' + i + '">';
-    h += '<h3>문제 ' + (i + 1) + (p.title ? '. ' + esc(p.title) : '') + ' <span class="diff d' + (p.difficulty || 1) + '">' + DIFF[p.difficulty || 1] + '</span>' + (p.source ? ' <span class="src">' + esc(p.source) + '</span>' : '') + '</h3>';
+    h += '<h3>문제 ' + (i + 1) + (p.title ? '. ' + esc(p.title) : '') + ' <span class="diff d' + (p.difficulty || 1) + '">' + DIFF[p.difficulty || 1] + '</span>' + (p.kind ? ' <span class="kind k-' + esc(p.kind) + '">' + esc(p.kind) + '</span>' : '') + (p.source ? ' <span class="src">' + esc(p.source) + '</span>' : '') + '</h3>';
     h += md(p.problem);
     h += '<details class="work"><summary>내 풀이 메모' + (ps.work ? ' (작성됨)' : '') + '</summary><textarea data-work="' + i + '" rows="5" placeholder="풀이 과정을 적어 두면 나중에 비교하기 좋아.">' + esc(ps.work) + '</textarea></details>';
     if (p.hint) h += '<details><summary>힌트</summary><div class="sol">' + md(p.hint) + '</div></details>';
