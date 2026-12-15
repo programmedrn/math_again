@@ -85,7 +85,11 @@
         const key = t.t + t.result; if (seen.has(key)) return false; seen.add(key); return true;
       }).sort((p, q) => p.t - q.t);
       out.problems[k] = { attempts: att, work: (np[k] ? y.work : x.work) || '' };
+      const imgs = [...new Set((x.images || []).concat(y.images || []))].filter((id) => !(older.imgDel || {})[id] && !(newer.imgDel || {})[id]);
+      if (imgs.length) out.problems[k].images = imgs;
     });
+    out.imgDel = Object.assign({}, older.imgDel, newer.imgDel);
+    out.imgGist = newer.imgGist || older.imgGist;
     const seenLog = new Set();
     out.log = (older.log || []).concat(newer.log || []).filter((e) => {
       const key = e.t + '|' + e.type + '|' + (e.tid || '') + '|' + (e.i == null ? '' : e.i);
@@ -124,11 +128,14 @@
       } else if (content !== remoteTxt) {
         await gh('/gists/' + SY.gistId, { method: 'PATCH', body: JSON.stringify(body) });
       }
+      await syncImages();
       SY.last = Date.now(); saveSync();
       syncing = false;
       setSync('동기화됨 ' + fmtTime(SY.last));
       const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
-      if (changed && opts.rerender && !typing) route();
+      if ((changed || imgChanged) && opts.rerender && !typing) route();
+      else if (imgChanged) hydrateImages(document);
+      imgChanged = false;
     } catch (e) {
       syncing = false;
       setSync('동기화 실패: ' + e.message, true);
@@ -136,6 +143,153 @@
       syncing = false;
       if (again) { again = false; schedulePush(); }
     }
+  }
+
+  // ---------- 풀이 사진 ----------
+  // 사진은 localStorage(약 5MB)에 넣지 않고 IndexedDB에 저장한다. 기록(S)에는 사진 id만 둔다.
+  // 동기화: 기록 Gist와 별도인 '사진 Gist'에 사진 한 장당 파일 하나(img-<id>.txt, data URL)로 올린다.
+  // 기록 Gist를 매번 읽을 때 사진까지 내려받지 않도록 분리했다.
+  const IMG_README = 'math-again-photos.md';
+  let dbp = null, imgChanged = false;
+  function db() {
+    if (!dbp) dbp = new Promise((res, rej) => {
+      const r = indexedDB.open('mathAgain.img', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('imgs', { keyPath: 'id' });
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+    return dbp;
+  }
+  async function idb(mode, fn) {
+    const d = await db();
+    return new Promise((res, rej) => {
+      const tx = d.transaction('imgs', mode), st = tx.objectStore('imgs');
+      const r = fn(st);
+      tx.oncomplete = () => res(r && r.result);
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+  const imgGet = (id) => idb('readonly', (st) => st.get(id));
+  const imgPut = (rec) => idb('readwrite', (st) => st.put(rec));
+  const imgDelLocal = (id) => idb('readwrite', (st) => st.delete(id));
+  const imgAll = () => idb('readonly', (st) => st.getAll());
+  const imgClear = () => idb('readwrite', (st) => st.clear());
+  const imgFile = (id) => 'img-' + id + '.txt';
+
+  // 긴 변을 1600px 이하로 줄이고 JPEG로 압축(손글씨가 읽힐 정도, 보통 150~350KB).
+  function compressImage(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const im = new Image();
+      im.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+        const g = c.getContext('2d');
+        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(im, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        res(c.toDataURL('image/jpeg', 0.75));
+      };
+      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('이미지를 읽지 못했어')); };
+      im.src = url;
+    });
+  }
+  function newImgId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function allImageIds() {
+    const ids = new Set();
+    Object.values(S.problems).forEach((p) => (p.images || []).forEach((id) => ids.add(id)));
+    return ids;
+  }
+  async function findImgGist() {
+    for (let page = 1; page <= 10; page++) {
+      const list = await gh('/gists?per_page=100&page=' + page);
+      const g = list.find((x) => x.files && x.files[IMG_README]);
+      if (g) return g.id;
+      if (list.length < 100) break;
+    }
+    return null;
+  }
+  async function syncImages() {
+    const del = S.imgDel || {};
+    const local = await imgAll().catch(() => null);
+    if (!local) return;
+    const have = new Map(local.map((r) => [r.id, r]));
+    // 다른 기기에서 지운 사진은 여기서도 지운다
+    for (const r of local) if (del[r.id] && !r.delQueued) { await imgDelLocal(r.id); have.delete(r.id); imgChanged = true; }
+    const refs = allImageIds();
+    const toUp = [...have.values()].filter((r) => !r.up && !r.delQueued && refs.has(r.id));
+    const toDel = [...have.values()].filter((r) => r.delQueued);
+    const missing = [...refs].filter((id) => !have.has(id) && !del[id]);
+    if (!toUp.length && !toDel.length && !missing.length) return;
+    if (!S.imgGist) {
+      const found = await findImgGist();
+      if (found) S.imgGist = found;
+      else if (toUp.length) {
+        const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Math Again 풀이 사진 (자동 동기화)', public: false, files: { [IMG_README]: { content: 'Math Again 앱이 풀이 사진을 동기화하는 Gist야. 파일 하나가 사진 한 장(data URL)이야.' } } }) });
+        S.imgGist = g.id;
+      }
+      if (S.imgGist) { persist(); again = true; } // 기록 Gist에도 사진 Gist id를 남긴다
+    }
+    if (!S.imgGist) return;
+    // 올리기: 한 번에 약 3MB씩
+    for (let k = 0; k < toUp.length;) {
+      const files = {}; let size = 0;
+      while (k < toUp.length && (size === 0 || size + toUp[k].data.length < 3e6)) { files[imgFile(toUp[k].id)] = { content: toUp[k].data }; size += toUp[k].data.length; k++; }
+      await gh('/gists/' + S.imgGist, { method: 'PATCH', body: JSON.stringify({ files }) });
+      for (const id of Object.keys(files)) { const r = have.get(id.slice(4, -4)); r.up = true; await imgPut(r); }
+    }
+    // 지우기(이미 올라간 사진만 대기열에 들어온다). 이미 없는 파일이면 실패해도 넘어간다.
+    for (const r of toDel) {
+      if (r.up) { try { await gh('/gists/' + S.imgGist, { method: 'PATCH', body: JSON.stringify({ files: { [imgFile(r.id)]: null } }) }); } catch (e) { if (!/422|404/.test(e.message)) throw e; } }
+      await imgDelLocal(r.id);
+    }
+    // 내려받기: 이 기기에 없는 사진
+    if (missing.length) {
+      const g = await gh('/gists/' + S.imgGist);
+      for (const id of missing) {
+        const f = g.files && g.files[imgFile(id)];
+        if (!f) continue;
+        const data = f.truncated || !f.content ? await (await fetch(f.raw_url)).text() : f.content;
+        if (/^data:image\//.test(data)) { await imgPut({ id, data, up: true, t: Date.now() }); imgChanged = true; }
+      }
+    }
+  }
+  async function addImages(tid, i, files) {
+    for (const f of files) {
+      const data = await compressImage(f);
+      const id = newImgId();
+      await imgPut({ id, data, up: false, t: Date.now() });
+      const ps = pstate(pid(tid, i));
+      (ps.images = ps.images || []).push(id);
+      addLog('photo', { tid, i });
+    }
+    save();
+  }
+  async function removeImage(tid, i, id) {
+    const ps = pstate(pid(tid, i));
+    ps.images = (ps.images || []).filter((x) => x !== id);
+    if (!ps.images.length) delete ps.images;
+    (S.imgDel = S.imgDel || {})[id] = Date.now();
+    const r = await imgGet(id).catch(() => null);
+    if (r && r.up) { r.delQueued = true; await imgPut(r); } else await imgDelLocal(id).catch(() => {});
+    save();
+  }
+  function hydrateImages(root) {
+    root.querySelectorAll('img[data-img]').forEach((el) => {
+      imgGet(el.dataset.img).then((r) => {
+        if (r && r.data) { el.src = r.data; el.parentNode.classList.remove('wait'); }
+        else el.parentNode.classList.add('wait');
+      }).catch(() => el.parentNode.classList.add('wait'));
+    });
+  }
+  function openLightbox(src) {
+    const d = document.createElement('div');
+    d.className = 'lightbox';
+    d.innerHTML = '<img alt="풀이 사진"><button class="btn" aria-label="닫기">닫기 ✕</button>';
+    d.querySelector('img').src = src;
+    d.onclick = () => d.remove();
+    document.body.appendChild(d);
   }
 
   const DEFAULT_SHOWN = 2;
@@ -430,7 +584,14 @@
     let h = '<div class="box problem' + (lr ? ' r-' + lr : '') + '" data-p="' + i + '">';
     h += '<h3>문제 ' + (i + 1) + (p.title ? '. ' + esc(p.title) : '') + ' <span class="diff d' + (p.difficulty || 1) + '">' + DIFF[p.difficulty || 1] + '</span>' + (p.kind ? ' <span class="kind k-' + esc(p.kind) + '">' + esc(p.kind) + '</span>' : '') + (p.source ? ' <span class="src">' + esc(p.source) + '</span>' : '') + '</h3>';
     h += md(p.problem);
-    h += '<details class="work"><summary>내 풀이 메모' + (ps.work ? ' (작성됨)' : '') + '</summary><textarea data-work="' + i + '" rows="5" placeholder="풀이 과정을 적어 두면 나중에 비교하기 좋아.">' + esc(ps.work) + '</textarea></details>';
+    const imgs = ps.images || [];
+    const tags = [ps.work ? '작성됨' : '', imgs.length ? '사진 ' + imgs.length + '장' : ''].filter(Boolean).join(' · ');
+    h += '<details class="work"><summary>내 풀이 메모' + (tags ? ' (' + tags + ')' : '') + '</summary>'
+      + '<textarea data-work="' + i + '" rows="5" placeholder="풀이 과정을 적어 둬. $x^2$, $$\\int_0^1 f\\,dx$$ 처럼 수식도 돼.">' + esc(ps.work) + '</textarea>'
+      + '<div class="preview work-preview">' + (ps.work.trim() ? md(ps.work) : '') + '</div>'
+      + '<div class="photos">' + imgs.map((id) => '<span class="ph wait"><img data-img="' + esc(id) + '" alt="풀이 사진"><button class="ph-del" data-del="' + esc(id) + '" title="사진 삭제">✕</button></span>').join('')
+      + '<label class="btn ph-add">📷 사진 추가<input type="file" accept="image/*" multiple hidden data-photo="' + i + '"></label></div>'
+      + '<p class="muted small ph-msg"></p></details>';
     if (p.hint) h += '<details><summary>힌트</summary><div class="sol">' + md(p.hint) + '</div></details>';
     h += '<details><summary>정답·풀이</summary><div class="sol">' + (p.answer ? '<p class="answer"><b>답:</b> ' + md(p.answer).replace(/^<p>|<\/p>$/g, '') + '</p>' : '') + md(p.solution) + '</div></details>';
     h += '<div class="grade">채점: ' + Object.keys(RESULT).map((k) => '<button data-grade="' + k + '" class="g-' + k + (lr === k ? ' on' : '') + '">' + RESULT[k] + '</button>').join('');
@@ -504,7 +665,40 @@
         };
       });
       const ta = box.querySelector('[data-work]');
-      if (ta) ta.oninput = () => { ps().work = ta.value; save(); };
+      const pv = box.querySelector('.work-preview');
+      let wt = null;
+      if (ta) ta.oninput = () => {
+        ps().work = ta.value;
+        clearTimeout(wt);
+        wt = setTimeout(() => { save(); pv.innerHTML = ta.value.trim() ? md(ta.value) : ''; typeset(pv); }, 500);
+      };
+      const rerender = () => {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = problemBox(tid, i);
+        const nb = tmp.firstChild;
+        if (box.dataset.tid) nb.dataset.tid = box.dataset.tid;
+        const open = [...box.querySelectorAll('details')].map((d) => d.open);
+        box.replaceWith(nb);
+        nb.querySelectorAll('details').forEach((d, k) => { d.open = !!open[k]; });
+        typeset(nb);
+        bindProblems({ querySelectorAll: () => [nb] });
+      };
+      const inp = box.querySelector('[data-photo]');
+      if (inp) inp.onchange = () => {
+        const files = [...inp.files];
+        if (!files.length) return;
+        box.querySelector('.ph-msg').textContent = '사진 저장 중…';
+        addImages(tid, i, files).then(rerender).catch((e) => { box.querySelector('.ph-msg').textContent = '사진 저장 실패: ' + e.message; });
+      };
+      box.querySelectorAll('[data-del]').forEach((b) => {
+        b.onclick = (e) => {
+          e.preventDefault();
+          if (!confirm('이 사진을 지울까? (동기화된 다른 기기에서도 지워져)')) return;
+          removeImage(tid, i, b.dataset.del).then(rerender);
+        };
+      });
+      box.querySelectorAll('img[data-img]').forEach((im) => { im.onclick = () => { if (im.src) openLightbox(im.src); }; });
+      hydrateImages(box);
     });
   }
 
@@ -589,7 +783,7 @@
         : '<p><input type="password" id="sy-token" placeholder="github_pat_… 또는 ghp_…" autocomplete="off" style="width:100%;max-width:28em"> <button class="btn primary" id="sy-save">연결</button></p>')
       + '<p id="sy-msg" class="muted small"></p>'
       + '<p class="muted small">토큰은 이 브라우저에만 저장되고 백업 파일에는 들어가지 않아. 같은 github.io 주소의 다른 페이지도 이 저장소를 읽을 수 있으니, 꼭 Gist 권한만 있는 토큰을 써.</p></section>';
-    h += '<section class="panel"><h2>내보내기</h2><p>모든 기록(진도, 채점, 풀이 메모, 노트, 일지)을 JSON 파일로 내려받아.</p><button class="btn primary" id="export">백업 파일 받기</button></section>';
+    h += '<section class="panel"><h2>내보내기</h2><p>모든 기록(진도, 채점, 풀이 메모·사진, 노트, 일지)을 JSON 파일로 내려받아.</p><button class="btn primary" id="export">백업 파일 받기</button></section>';
     h += '<section class="panel"><h2>가져오기</h2><p>백업 파일을 불러오면 지금 기록을 <b>덮어써</b>.</p><input type="file" id="import" accept="application/json,.json"><p id="imp-msg" class="muted small"></p></section>';
     h += '<section class="panel danger"><h2>초기화</h2><p>이 브라우저의 기록을 모두 지워. 되돌릴 수 없어.</p><button class="btn" id="reset">모든 기록 지우기</button></section>';
     mount(h, 'settings');
@@ -609,8 +803,11 @@
       if (!confirm('이 기기의 동기화 연결을 해제할까? (기록과 Gist는 그대로 남아)')) return;
       SY = {}; saveSync(); setSync(''); viewSettings();
     };
-    document.getElementById('export').onclick = () => {
-      const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
+    document.getElementById('export').onclick = async () => {
+      const images = {};
+      const ids = allImageIds();
+      (await imgAll().catch(() => [])).forEach((r) => { if (ids.has(r.id)) images[r.id] = r.data; });
+      const blob = new Blob([JSON.stringify(Object.assign({}, S, { images }), null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'math-again-backup-' + today() + '.json';
@@ -620,11 +817,17 @@
     document.getElementById('import').onchange = (e) => {
       const f = e.target.files[0];
       if (!f) return;
-      f.text().then((txt) => {
+      f.text().then(async (txt) => {
         try {
           const data = JSON.parse(txt);
           if (!data || typeof data !== 'object' || !data.topics) throw new Error('형식이 맞지 않아');
+          const images = data.images || {};
+          delete data.images;
           S = Object.assign(blank(), data);
+          for (const id of Object.keys(images)) {
+            const old = await imgGet(id).catch(() => null);
+            await imgPut({ id, data: images[id], up: !!(old && old.up), t: Date.now() });
+          }
           save();
           syncNow({ force: true });
           document.getElementById('imp-msg').textContent = '불러왔어.';
@@ -634,7 +837,7 @@
       });
     };
     document.getElementById('reset').onclick = () => {
-      if (confirm('정말 모든 기록을 지울까?')) { S = blank(); save(); syncNow({ force: true }); viewHome(); location.hash = '#/'; }
+      if (confirm('정말 모든 기록을 지울까?')) { imgClear().catch(() => {}); S = blank(); save(); syncNow({ force: true }); viewHome(); location.hash = '#/'; }
     };
   }
 
