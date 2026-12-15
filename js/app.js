@@ -137,24 +137,48 @@ service cloud.firestore {
     }
   }
 }`;
+  // 연동 안내: 콘솔 메뉴 이름은 자주 바뀌므로 프로젝트 ID로 만든 바로가기 주소를 쓴다.
+  const FB_PID_KEY = 'mathAgain.fbpid';
+  const FB_CON = 'https://console.firebase.google.com';
+  const fbPid = () => (FB_CFG && FB_CFG.projectId) || localStorage.getItem(FB_PID_KEY) || '';
+  const fbLink = (pid, path) => pid ? FB_CON + '/project/' + encodeURIComponent(pid) + '/' + path : FB_CON;
   function fbGuide() {
     const host = /^https?:$/.test(location.protocol) && location.hostname ? location.hostname : '<사용자명>.github.io';
     const copy = (txt) => '<button class="btn copy" data-copy="' + esc(txt) + '">복사</button>';
-    return '<ol class="guide">'
-      + '<li><a href="https://console.firebase.google.com" target="_blank" rel="noopener">Firebase 콘솔</a>에서 <b>프로젝트 추가</b>. 이름은 아무거나, Google Analytics는 꺼도 돼. 무료(Spark) 요금제로 충분해.</li>'
-      + '<li>왼쪽 메뉴 <b>빌드 → Authentication</b> → 시작하기 → <b>Sign-in method</b> 탭 → <b>Google</b> 선택 → 사용 설정 → 지원 이메일 고르고 저장.</li>'
-      + '<li>Authentication → <b>설정(Settings)</b> 탭 → <b>승인된 도메인</b> → 도메인 추가: <code>' + esc(host) + '</code> ' + copy(host) + '</li>'
-      + '<li><b>빌드 → Firestore Database</b> → 데이터베이스 만들기 → 위치 <code>asia-northeast3 (Seoul)</code> → <b>프로덕션 모드</b>로 시작.</li>'
-      + '<li>Firestore → <b>규칙</b> 탭의 내용을 전부 지우고 아래를 붙여 넣은 뒤 <b>게시</b>. 로그인한 사람이 자기 기록만 읽고 쓸 수 있게 하는 규칙이야. ' + copy(FB_RULES) + '<pre class="code">' + esc(FB_RULES) + '</pre></li>'
-      + '<li>왼쪽 위 톱니바퀴 → <b>프로젝트 설정</b> → 일반 → 아래쪽 <b>내 앱</b> → 웹(<code>&lt;/&gt;</code>) 아이콘 → 앱 닉네임 입력 → 등록. 화면에 나오는 <code>const firebaseConfig = { … };</code> 블록을 복사해서 아래 칸에 붙여 넣어.</li>'
-      + '</ol>';
+    const pid = fbPid();
+    const go = (path, label) => '<a class="btn go" data-fbpath="' + path + '" href="' + esc(fbLink(pid, path)) + '" target="_blank" rel="noopener">' + label + ' ↗</a>';
+    return '<div class="guide-tip small"><b>폰에서 할 때:</b> 콘솔 메뉴는 왼쪽 위 ☰ 안에 숨어 있고, 메뉴 이름도 자주 바뀌어. 그래서 아래 단계마다 <b>바로가기 버튼</b>을 달아 뒀어. 그래도 화면이 불편하면 크롬 메뉴(⋮) → <b>데스크톱 사이트</b>를 켜.</div>'
+      + '<ol class="guide">'
+      + '<li><b>프로젝트 만들기</b> — <a href="' + FB_CON + '" target="_blank" rel="noopener">Firebase 콘솔</a>에서 <b>프로젝트 추가</b>(새 프로젝트 만들기). 이름은 아무거나, Google Analytics는 꺼도 돼. 무료(Spark) 요금제로 충분하고 결제 수단 등록도 필요 없어.</li>'
+      + '<li><b>프로젝트 ID 적기</b> — 프로젝트를 열면 주소창이 <code>console.firebase.google.com/project/<b>여기가-ID</b>/overview</code> 모양이야. 그 부분을 아래에 넣으면 다음 단계 버튼들이 네 프로젝트로 바로 연결돼.'
+      + '<p><input id="fb-pid" value="' + esc(pid) + '" placeholder="예: math-again-1a2b3" autocomplete="off" spellcheck="false"' + (FB_CFG ? ' disabled' : '') + '> <span id="fb-pid-msg" class="muted small">' + (pid ? '' : '입력하기 전에는 버튼이 콘솔 첫 화면으로 가.') + '</span></p></li>'
+      + '<li><b>구글 로그인 켜기</b> ' + go('authentication/providers', '로그인 방법 열기') + '<br>처음이면 <b>시작하기</b>를 먼저 눌러. <b>로그인 방법(Sign-in method)</b> 탭 → 제공업체 목록에서 <b>Google</b> → <b>사용 설정</b> 스위치 켜기 → <b>프로젝트 지원 이메일</b>에서 네 메일 선택 → <b>저장</b>. 목록에 Google이 "사용 설정됨"으로 보이면 끝.</li>'
+      + '<li><b>이 사이트 주소 허용하기</b> ' + go('authentication/settings', '인증 설정 열기') + '<br><b>설정(Settings)</b> 탭 → <b>승인된 도메인(Authorized domains)</b> → <b>도메인 추가</b> → <code>' + esc(host) + '</code> ' + copy(host) + ' 입력 → 추가. <span class="muted">(<code>https://</code>나 <code>/math_again</code>은 빼고 도메인만.)</span></li>'
+      + '<li><b>데이터베이스 만들기</b> ' + go('firestore', 'Firestore 열기') + '<br><b>데이터베이스 만들기</b> → 에디션을 물으면 <b>Standard</b> → 데이터베이스 ID는 <code>(default)</code> 그대로 → 위치 <code>asia-northeast3 (Seoul)</code> (나중에 못 바꿔) → <b>프로덕션 모드</b>로 시작 → 만들기. 1분쯤 걸려.</li>'
+      + '<li><b>보안 규칙 넣기</b> — 같은 Firestore 화면의 <b>규칙(Rules)</b> 탭. 내용을 전부 지우고 아래를 붙여 넣은 뒤 <b>게시(Publish)</b>. 로그인한 사람이 <b>자기 기록만</b> 읽고 쓸 수 있게 하는 규칙이야. ' + copy(FB_RULES) + '<pre class="code">' + esc(FB_RULES) + '</pre></li>'
+      + '<li><b>웹 앱 등록하고 설정값 받기</b> ' + go('settings/general', '프로젝트 설정 열기') + '<br>아래쪽 <b>내 앱</b> → 웹 아이콘 <code>&lt;/&gt;</code> → 앱 닉네임 아무거나 → <b>Firebase 호스팅은 체크하지 마</b> → <b>앱 등록</b>. 화면에 나오는 <code>const firebaseConfig = { … };</code> 블록을 복사해서 아래 칸에 붙여 넣어. 이미 등록했다면 같은 화면 "내 앱"에서 <b>SDK 설정 및 구성 → 구성(Config)</b>을 고르면 다시 볼 수 있어.</li>'
+      + '</ol>'
+      + '<details class="small trouble"><summary>안 될 때 확인할 것</summary><ul>'
+      + '<li><b>"승인 도메인에 없어"</b> — 4단계 도메인이 지금 주소창의 도메인과 정확히 같은지 확인.</li>'
+      + '<li><b>"이 로그인 방식이 꺼져 있어"</b> — 3단계에서 Google을 사용 설정하고 <b>저장</b>까지 눌렀는지.</li>'
+      + '<li><b>로그인 창이 안 뜸</b> — 팝업이 막히면 페이지 전체가 구글 로그인으로 넘어갔다가 돌아와. 돌아온 뒤 몇 초 기다려 봐. 앱 속 브라우저(카톡 링크 등)에서는 구글이 로그인을 막으니 크롬·사파리로 열어.</li>'
+      + '<li><b>"데이터베이스를 아직 안 만들었어"</b> — 5단계. 만든 직후라면 1~2분 뒤 다시.</li>'
+      + '<li><b>"권한 거부(403)"</b> — 6단계 규칙을 <b>게시</b>했는지. 규칙 반영엔 1분쯤 걸려.</li>'
+      + '<li><b>파일로 연 페이지</b>(<code>file://</code>)에서는 로그인이 안 돼. GitHub Pages 주소로 열어.</li>'
+      + '<li>설정을 잘못 붙여 넣었으면 "연동 방법 다시 보기"의 <b>이 브라우저 설정 지우기</b>로 지우고 다시.</li>'
+      + '</ul></details>';
   }
   let fbUser = null, fbReady = false, fbErr = '';
   const fbDoc = () => 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(FB_CFG.projectId) + '/databases/(default)/documents/users/' + encodeURIComponent(fbUser.uid);
   async function fs(url, opts) {
     const tok = await fbUser.getIdToken();
     const r = await fetch(url, Object.assign({}, opts, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' } }));
-    if (r.status === 404) return null;
+    if (r.status === 404) {
+      // 문서가 없는 것(정상)과 데이터베이스 자체가 없는 것을 구분한다
+      const t = await r.text();
+      if (/database[\s\S]*does not exist/i.test(t)) throw new Error('Firestore 데이터베이스를 아직 안 만들었어 (연동 방법 5단계)');
+      return null;
+    }
     if (!r.ok) {
       if (r.status === 403) throw new Error('Firestore 권한 거부(보안 규칙 확인) · 403');
       throw new Error('Firestore 응답 ' + r.status);
@@ -191,6 +215,9 @@ service cloud.firestore {
     if (c === 'auth/unauthorized-domain') return '이 주소가 Firebase 승인 도메인에 없어 (Authentication → Settings → Authorized domains)';
     if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return '로그인을 취소했어';
     if (c === 'auth/operation-not-supported-in-this-environment') return '파일로 연 페이지에서는 로그인할 수 없어. 웹 주소(https)로 열어 줘';
+    if (c === 'auth/operation-not-allowed') return '이 로그인 방식이 꺼져 있어. Authentication → 로그인 방법에서 Google을 사용 설정하고 저장해 줘';
+    if (c === 'auth/network-request-failed') return '네트워크 오류로 로그인하지 못했어. 연결을 확인하고 다시 시도해 줘';
+    if (c === 'auth/configuration-not-found' || c === 'auth/invalid-api-key') return 'Firebase 설정값이 맞지 않거나 Authentication을 아직 시작하지 않았어. 연동 방법 3·7단계를 확인해 줘';
     return (e && e.message) || String(e);
   }
   function hasRecord() { return Object.keys(S.problems).length > 0 || Object.keys(S.topics).length > 0 || Object.keys(S.journal).length > 0; }
@@ -745,7 +772,7 @@ service cloud.firestore {
         + fbGuide()
         + '<textarea id="fb-cfg" rows="8" placeholder="const firebaseConfig = {\n  apiKey: &quot;…&quot;,\n  authDomain: &quot;….firebaseapp.com&quot;,\n  projectId: &quot;…&quot;,\n  …\n};"></textarea>'
         + '<p><button class="btn primary" id="fb-cfg-save">이 설정으로 연결</button></p><p id="fb-cfg-msg" class="small"></p>'
-        + '<p class="muted small">여기 붙여 넣은 설정은 <b>이 브라우저에만</b> 적용돼. 모든 기기와 다른 사람에게 적용하려면 같은 블록을 저장소의 <code>js/firebase-config.js</code>에 넣어 커밋해야 해 (설정값은 공개돼도 괜찮은 식별자야. 접근 제한은 5번 규칙이 맡아).</p>'
+        + '<p class="muted small">여기 붙여 넣은 설정은 <b>이 브라우저에만</b> 적용돼. 모든 기기와 다른 사람에게 적용하려면 같은 블록을 저장소의 <code>js/firebase-config.js</code>에 넣어 커밋해야 해 (설정값은 공개돼도 괜찮은 식별자야. 접근 제한은 6단계 규칙이 맡아).</p>'
         + '</section>';
     }
     if (FB_CFG) {
@@ -783,6 +810,15 @@ service cloud.firestore {
         else b.textContent = '직접 선택해 복사해 줘';
       };
     });
+    const pidIn = document.getElementById('fb-pid');
+    if (pidIn) pidIn.oninput = () => {
+      // 주소 전체를 붙여 넣어도 ID만 뽑는다
+      const m = pidIn.value.match(/project\/([a-z0-9-]+)/i);
+      const pid = (m ? m[1] : pidIn.value).trim();
+      if (pid) localStorage.setItem(FB_PID_KEY, pid); else localStorage.removeItem(FB_PID_KEY);
+      app.querySelectorAll('[data-fbpath]').forEach((a) => { a.href = fbLink(pid, a.dataset.fbpath); });
+      document.getElementById('fb-pid-msg').textContent = pid ? '버튼이 프로젝트 ' + pid + '(으)로 연결돼.' : '입력하기 전에는 버튼이 콘솔 첫 화면으로 가.';
+    };
     const cfgSave = document.getElementById('fb-cfg-save');
     if (cfgSave) cfgSave.onclick = () => {
       const msg = document.getElementById('fb-cfg-msg');

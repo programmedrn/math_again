@@ -28,10 +28,12 @@
 
 ### Firebase 설정 (구글 로그인, 한 번만)
 
-1. <https://console.firebase.google.com> → 프로젝트 추가 (Google Analytics는 꺼도 된다). 무료(Spark) 요금제로 충분하다.
-2. **Authentication** → 시작하기 → Sign-in method → **Google** 사용 설정.
-3. **Authentication → Settings → Authorized domains** → `<사용자명>.github.io` 추가.
-4. **Firestore Database** → 데이터베이스 만들기 → 프로덕션 모드, 위치는 `asia-northeast3 (서울)` 등.
+앱의 **계정·백업** 탭에도 같은 안내가 단계별 바로가기 버튼과 함께 있다. 콘솔 메뉴 이름은 자주 바뀌므로 아래 주소로 바로 들어가는 편이 확실하다. `<ID>`는 프로젝트를 열었을 때 주소창의 `console.firebase.google.com/project/<ID>/...` 부분이다.
+
+1. <https://console.firebase.google.com> → 프로젝트 추가 (Google Analytics는 꺼도 된다). 무료(Spark) 요금제로 충분하고 결제 수단도 필요 없다.
+2. `console.firebase.google.com/project/<ID>/authentication/providers` → 시작하기 → 로그인 방법 → **Google** 사용 설정 → 지원 이메일 선택 → 저장.
+3. `console.firebase.google.com/project/<ID>/authentication/settings` → 승인된 도메인 → `<사용자명>.github.io` 추가.
+4. `console.firebase.google.com/project/<ID>/firestore` → 데이터베이스 만들기 → Standard, ID `(default)`, 위치 `asia-northeast3 (서울)`, 프로덕션 모드.
 5. Firestore → **규칙** 탭에 아래를 붙여 넣고 게시한다. 로그인한 사람이 자기 문서만 읽고 쓸 수 있다.
    ```
    rules_version = '2';
@@ -43,7 +45,7 @@
      }
    }
    ```
-6. 프로젝트 설정(톱니바퀴) → 일반 → 내 앱 → 웹 앱(`</>`) 추가 → 표시되는 `firebaseConfig` 객체를 `js/firebase-config.js`의 `null` 자리에 붙여 넣는다. 이 값은 공개돼도 되는 식별자이고, 접근 제한은 5번 규칙이 맡는다.
+6. `console.firebase.google.com/project/<ID>/settings/general` → 내 앱 → 웹 앱(`</>`) 추가(호스팅은 체크하지 않는다) → 표시되는 `firebaseConfig` 객체를 `js/firebase-config.js`의 `null` 자리에 붙여 넣는다. 이 값은 공개돼도 되는 식별자이고, 접근 제한은 5번 규칙이 맡는다.
 
 동작 방식:
 - 기록은 Firestore `users/{uid}` 문서의 `data` 필드(JSON 문자열)에 저장된다. 브라우저에도 그대로 저장되고, 변경 몇 초 뒤 계정으로 올라간다.

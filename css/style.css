@@ -189,5 +189,10 @@ details.adv > summary h2::after { content: ' ▾'; color: var(--muted); font-siz
 ol.guide li { margin-bottom: .5rem; }
 pre.code { background: var(--accent-soft); border-radius: 8px; padding: .6rem .8rem; overflow-x: auto; font-size: .82rem; margin: .4rem 0 0; }
 .btn.copy { padding: .1rem .55rem; font-size: .8rem; }
+.btn.go { padding: .1rem .6rem; font-size: .82rem; text-decoration: none; margin-left: .2rem; }
+.guide-tip { background: var(--accent-soft); border-radius: 8px; padding: .55rem .8rem; margin: .5rem 0; }
+#fb-pid { width: 100%; max-width: 20em; font-family: ui-monospace, monospace; }
+details.trouble { margin: .4rem 0 .8rem; }
+details.trouble li { margin-bottom: .3rem; }
 #fb-cfg { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
 .kind.k-수능형 { color: #c4621f; border-color: #c4621f; }
