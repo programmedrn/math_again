@@ -13,6 +13,17 @@ window.MATH = {
     }
     this.courses.push({ ...course, topics: ids });
   },
+  // 기존 과목 끝에 새 단원을 추가한다 (기존 단원 id·문제 순서를 건드리지 않음).
+  addTopics(courseId, topics) {
+    const c = this.courses.find((x) => x.id === courseId);
+    if (!c) throw new Error('없는 과목 id: ' + courseId);
+    for (const t of topics) {
+      if (this.topics[t.id]) throw new Error('중복된 단원 id: ' + t.id);
+      t.courseId = courseId;
+      this.topics[t.id] = t;
+      c.topics.push(t.id);
+    }
+  },
   // 보강 파일(content/x_*.js)이 기존 단원 뒤에 증명·예시·문제를 덧붙인다.
   // 문제는 항상 끝에 붙인다: 채점 기록이 '단원id#순번'으로 저장되기 때문.
   extend(id, more) {
