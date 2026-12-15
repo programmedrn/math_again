@@ -559,7 +559,7 @@ service cloud.firestore {
     h += '<section id="s-problem" class="panel"><h2><span class="num">4</span> 연습문제</h2><p class="muted">풀어 본 뒤 힌트·풀이를 확인하고 스스로 채점해. 맞히지 못한 문제는 복습 탭에 모여.</p>';
     t.problems.slice(0, ts.prShown).forEach((p, i) => { h += problemBox(id, i); });
     const prLeft = t.problems.length - ts.prShown;
-    h += prLeft > 0 ? '<button class="btn more" data-more="pr">문제 더 풀기 (남은 ' + prLeft + '개)</button>' : '<p class="muted small">이 단원의 문제를 모두 꺼냈어.</p>';
+    h += prLeft > 0 ? '<button class="btn more" data-more="pr">문제 ' + Math.min(2, prLeft) + '개 더 풀기 (남은 ' + prLeft + '개)</button>' : '<p class="muted small">이 단원의 문제를 모두 꺼냈어.</p>';
     h += '</section>';
 
     h += '<section id="s-note" class="panel"><h2><span class="num">5</span> 정리 노트</h2><p class="muted">내 말로 핵심을 정리해 둬. <code>$x^2$</code>처럼 수식도 쓸 수 있어. 자동 저장돼.</p>';
@@ -614,7 +614,7 @@ service cloud.firestore {
         const kind = b.dataset.more;
         const y = window.scrollY;
         if (kind === 'ex') ts.exShown = Math.min(t.examples.length, ts.exShown + 1);
-        else ts.prShown = Math.min(t.problems.length, ts.prShown + 1);
+        else ts.prShown = Math.min(t.problems.length, ts.prShown + 2);
         addLog('more', { tid: id, kind });
         save();
         viewTopic(id);

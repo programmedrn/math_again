@@ -188,3 +188,4 @@ ol.guide li { margin-bottom: .5rem; }
 pre.code { background: var(--accent-soft); border-radius: 8px; padding: .6rem .8rem; overflow-x: auto; font-size: .82rem; margin: .4rem 0 0; }
 .btn.copy { padding: .1rem .55rem; font-size: .8rem; }
 #fb-cfg { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+.kind.k-수능형 { color: #c4621f; border-color: #c4621f; }
