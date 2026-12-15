@@ -118,7 +118,37 @@
   // ---------- 계정 로그인 (Firebase 구글 로그인 + Firestore) ----------
   // js/firebase-config.js에 설정이 있을 때만 켜진다. 기록은 Firestore의 users/{uid} 문서(data 필드, JSON 문자열)에 저장한다.
   // Firestore SDK 대신 REST API를 쓴다(인증 토큰만 있으면 되고 SDK가 600KB라서).
-  const FB_CFG = window.FIREBASE_CONFIG || null;
+  // 설정 화면에서 붙여 넣은 설정(이 브라우저 전용)도 받는다. 파일 설정이 있으면 그쪽이 우선.
+  const FB_LOCAL_KEY = 'mathAgain.fbcfg';
+  const FB_LOCAL = (() => { try { return JSON.parse(localStorage.getItem(FB_LOCAL_KEY)); } catch (e) { return null; } })();
+  const FB_CFG = window.FIREBASE_CONFIG || FB_LOCAL || null;
+  // firebaseConfig 붙여넣기 해석: JSON이든 JS 객체 리터럴이든 key: "value" 쌍만 뽑는다.
+  function parseFbConfig(txt) {
+    const o = {};
+    txt.replace(/["']?(\w+)["']?\s*:\s*["']([^"']*)["']/g, (_, k, v) => { o[k] = v; });
+    if (!o.apiKey || !o.projectId || !o.authDomain) throw new Error('apiKey, authDomain, projectId가 보이지 않아. firebaseConfig 블록 전체를 붙여 줘');
+    return o;
+  }
+  const FB_RULES = `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}`;
+  function fbGuide() {
+    const host = /^https?:$/.test(location.protocol) && location.hostname ? location.hostname : '<사용자명>.github.io';
+    const copy = (txt) => '<button class="btn copy" data-copy="' + esc(txt) + '">복사</button>';
+    return '<ol class="guide">'
+      + '<li><a href="https://console.firebase.google.com" target="_blank" rel="noopener">Firebase 콘솔</a>에서 <b>프로젝트 추가</b>. 이름은 아무거나, Google Analytics는 꺼도 돼. 무료(Spark) 요금제로 충분해.</li>'
+      + '<li>왼쪽 메뉴 <b>빌드 → Authentication</b> → 시작하기 → <b>Sign-in method</b> 탭 → <b>Google</b> 선택 → 사용 설정 → 지원 이메일 고르고 저장.</li>'
+      + '<li>Authentication → <b>설정(Settings)</b> 탭 → <b>승인된 도메인</b> → 도메인 추가: <code>' + esc(host) + '</code> ' + copy(host) + '</li>'
+      + '<li><b>빌드 → Firestore Database</b> → 데이터베이스 만들기 → 위치 <code>asia-northeast3 (Seoul)</code> → <b>프로덕션 모드</b>로 시작.</li>'
+      + '<li>Firestore → <b>규칙</b> 탭의 내용을 전부 지우고 아래를 붙여 넣은 뒤 <b>게시</b>. 로그인한 사람이 자기 기록만 읽고 쓸 수 있게 하는 규칙이야. ' + copy(FB_RULES) + '<pre class="code">' + esc(FB_RULES) + '</pre></li>'
+      + '<li>왼쪽 위 톱니바퀴 → <b>프로젝트 설정</b> → 일반 → 아래쪽 <b>내 앱</b> → 웹(<code>&lt;/&gt;</code>) 아이콘 → 앱 닉네임 입력 → 등록. 화면에 나오는 <code>const firebaseConfig = { … };</code> 블록을 복사해서 아래 칸에 붙여 넣어.</li>'
+      + '</ol>';
+  }
   let fbUser = null, fbReady = false, fbErr = '';
   const fbDoc = () => 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(FB_CFG.projectId) + '/databases/(default)/documents/users/' + encodeURIComponent(fbUser.uid);
   async function fs(url, opts) {
@@ -707,6 +737,15 @@
 
   function viewSettings() {
     let h = '<h1>계정·동기화·백업</h1><p id="sy-msg" class="muted small"></p>';
+    if (!FB_CFG) {
+      h += '<section class="panel"><h2>구글 로그인 연동하기</h2>'
+        + '<p>한 번만 설정하면 상단에 <b>로그인</b> 버튼이 생기고, 각자 구글 계정으로 로그인해서 자기 진행 기록을 따로 저장할 수 있어. 10분 정도 걸려.</p>'
+        + fbGuide()
+        + '<textarea id="fb-cfg" rows="8" placeholder="const firebaseConfig = {\n  apiKey: &quot;…&quot;,\n  authDomain: &quot;….firebaseapp.com&quot;,\n  projectId: &quot;…&quot;,\n  …\n};"></textarea>'
+        + '<p><button class="btn primary" id="fb-cfg-save">이 설정으로 연결</button></p><p id="fb-cfg-msg" class="small"></p>'
+        + '<p class="muted small">여기 붙여 넣은 설정은 <b>이 브라우저에만</b> 적용돼. 모든 기기와 다른 사람에게 적용하려면 같은 블록을 저장소의 <code>js/firebase-config.js</code>에 넣어 커밋해야 해 (설정값은 공개돼도 괜찮은 식별자야. 접근 제한은 5번 규칙이 맡아).</p>'
+        + '</section>';
+    }
     if (FB_CFG) {
       h += '<section class="panel"><h2>계정 (구글 로그인)</h2>';
       if (fbUser) h += '<p>로그인됨: <b>' + esc(fbUser.displayName || '') + '</b> <span class="muted">' + esc(fbUser.email || '') + '</span></p>'
@@ -715,9 +754,12 @@
       else h += '<p>구글 계정으로 로그인하면 진행 기록이 계정에 저장돼서 폰·PC 어디서든 이어서 공부할 수 있어. 사람마다 자기 계정에 따로 저장돼.</p>'
         + '<p><button class="btn primary" id="fb-in"' + (fbReady ? '' : ' disabled') + '>Google로 로그인</button></p>';
       if (fbErr) h += '<p class="small bad-text">' + esc(fbErr) + '</p>';
+      h += '<details class="small"><summary>연동 방법 다시 보기</summary>' + fbGuide()
+        + (FB_LOCAL && !window.FIREBASE_CONFIG ? '<p>지금은 이 브라우저에 붙여 넣은 설정(프로젝트 <code>' + esc(FB_CFG.projectId) + '</code>)을 쓰고 있어. 모두에게 적용하려면 <code>js/firebase-config.js</code>에 넣어 커밋해. <button class="btn" id="fb-cfg-clear">이 브라우저 설정 지우기</button></p>' : '')
+        + '</details>';
       h += '</section>';
     }
-    h += '<details class="panel adv"' + (SY.token || !FB_CFG ? ' open' : '') + '><summary><h2>' + (FB_CFG ? '고급: ' : '') + '기기 간 동기화 (GitHub Gist)</h2></summary>'
+    h += '<details class="panel adv"' + (SY.token ? ' open' : '') + '><summary><h2>' + (FB_CFG ? '고급: ' : '') + '기기 간 동기화 (GitHub Gist)</h2></summary>'
       + '<p>기록을 네 GitHub 계정의 <b>비공개 Gist</b>에 저장해서 폰·PC 어디서든 이어서 공부할 수 있어. 기록이 바뀌면 몇 초 뒤 자동으로 올라가고, 앱을 열 때 최신 기록을 받아 와서 합쳐.</p>'
       + '<ol class="small"><li>GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>'
       + '<li>Repository access는 <b>Public repositories</b>(저장소 권한 없음)로 두고, <b>Account permissions → Gists: Read and write</b>만 켠다. (Classic 토큰이면 <code>gist</code> 범위 하나만)</li>'
@@ -732,6 +774,29 @@
     h += '<section class="panel danger"><h2>초기화</h2><p>이 브라우저의 기록을 모두 지워. 되돌릴 수 없어.</p><button class="btn" id="reset">모든 기록 지우기</button></section>';
     mount(h, 'settings');
     setSync(syncMsg || (SY.last ? '마지막 동기화 ' + fmtTime(SY.last) : ''), syncErr);
+    app.querySelectorAll('[data-copy]').forEach((b) => {
+      b.onclick = () => {
+        const done = () => { b.textContent = '복사됨'; setTimeout(() => { b.textContent = '복사'; }, 1500); };
+        if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, () => { b.textContent = '직접 선택해 복사해 줘'; });
+        else b.textContent = '직접 선택해 복사해 줘';
+      };
+    });
+    const cfgSave = document.getElementById('fb-cfg-save');
+    if (cfgSave) cfgSave.onclick = () => {
+      const msg = document.getElementById('fb-cfg-msg');
+      try {
+        const cfg = parseFbConfig(document.getElementById('fb-cfg').value);
+        localStorage.setItem(FB_LOCAL_KEY, JSON.stringify(cfg));
+        msg.textContent = '저장했어. 다시 불러오는 중…';
+        setTimeout(() => location.reload(), 400);
+      } catch (e) { msg.textContent = e.message; msg.className = 'small bad-text'; }
+    };
+    const cfgClear = document.getElementById('fb-cfg-clear');
+    if (cfgClear) cfgClear.onclick = () => {
+      if (!confirm('이 브라우저에 저장한 Firebase 설정을 지울까? (로그인도 풀려)')) return;
+      localStorage.removeItem(FB_LOCAL_KEY);
+      location.reload();
+    };
     const fbIn = document.getElementById('fb-in');
     if (fbIn) fbIn.onclick = fbLogin;
     const fbOut = document.getElementById('fb-out');
