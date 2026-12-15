@@ -9,23 +9,54 @@
   - 증명은 명제를 먼저 보고 스스로 시도한 뒤 펼친다.
   - "풀이 예시 더 보기", "문제 더 풀기"로 한 개씩 더 꺼낼 수 있다.
   - 문제마다 힌트 → 정답·풀이를 확인하고 **맞힘 / 부분 / 틀림**으로 스스로 채점한다.
-  - **내 풀이 메모**: `$x^2$`, `$$…$$` 수식을 쓰면 아래에 바로 렌더링된다. **📷 사진 추가**로 손풀이 사진을 붙일 수 있다(휴대폰은 카메라 바로 촬영 가능, 긴 변 1600px JPEG로 압축, 탭하면 크게 보기).
+  - **내 풀이 메모**: `$x^2$`, `$$…$$` 수식을 쓰면 아래에 바로 렌더링된다.
 - **복습** 탭: 마지막 채점이 "부분"이나 "틀림"인 문제와 이해도를 낮게 매긴 단원이 모인다.
 - **자습 기록** 탭: 날짜별 공부 시간·일지, 16주 활동 히트맵, 날짜별로 공부한 단원과 채점 기록.
 - 문제에는 난이도(기본·보통·도전)와 유형 배지(**응용**: 실제 상황·다른 분야에의 적용, **증명**: 증명형)가 붙는다.
-- 기록은 브라우저 `localStorage`에 저장된다. **동기화·백업** 탭에서 GitHub Gist 동기화를 켜거나 JSON으로 내보낼 수 있다.
+- 기록은 브라우저 `localStorage`에 저장된다. **계정·백업** 탭에서 구글 로그인(Firebase)이나 GitHub Gist로 기기 간 동기화를 켜고, JSON으로 내보낼 수 있다.
 
-## 온라인으로 쓰기 (GitHub Pages + Gist 동기화)
+## 온라인으로 쓰기 (GitHub Pages + 구글 로그인 또는 Gist)
 
 1. 저장소를 공개로 전환: Settings → General → Danger Zone → Change visibility → Public.
    (비공개 저장소의 Pages는 유료 플랜이 필요하다. 저장소에는 콘텐츠만 있고 개인 기록은 들어가지 않는다.)
 2. Settings → Pages → Build and deployment → Source: **Deploy from a branch**, Branch: 이 앱이 있는 브랜치, 폴더 `/ (root)` → Save.
    몇 분 뒤 `https://<사용자명>.github.io/math_again/`에서 열린다.
-3. 앱의 **동기화·백업** 탭에서 Gist 권한만 있는 토큰을 넣고 연결한다. 기기마다 한 번씩.
+3. 기록 동기화는 둘 중 하나를 쓴다.
+   - **구글 로그인 (추천, 여러 사람이 쓸 때)**: 아래 "Firebase 설정"을 한 번 해 두면 상단 **로그인** 버튼으로 끝난다. 사람마다 자기 계정에 따로 저장된다.
+   - **Gist (고급)**: 아래처럼 각자 자기 GitHub 토큰을 넣는다.
+
+### Firebase 설정 (구글 로그인, 한 번만)
+
+1. <https://console.firebase.google.com> → 프로젝트 추가 (Google Analytics는 꺼도 된다). 무료(Spark) 요금제로 충분하다.
+2. **Authentication** → 시작하기 → Sign-in method → **Google** 사용 설정.
+3. **Authentication → Settings → Authorized domains** → `<사용자명>.github.io` 추가.
+4. **Firestore Database** → 데이터베이스 만들기 → 프로덕션 모드, 위치는 `asia-northeast3 (서울)` 등.
+5. Firestore → **규칙** 탭에 아래를 붙여 넣고 게시한다. 로그인한 사람이 자기 문서만 읽고 쓸 수 있다.
+   ```
+   rules_version = '2';
+   service cloud.firestore {
+     match /databases/{database}/documents {
+       match /users/{uid} {
+         allow read, write: if request.auth != null && request.auth.uid == uid;
+       }
+     }
+   }
+   ```
+6. 프로젝트 설정(톱니바퀴) → 일반 → 내 앱 → 웹 앱(`</>`) 추가 → 표시되는 `firebaseConfig` 객체를 `js/firebase-config.js`의 `null` 자리에 붙여 넣는다. 이 값은 공개돼도 되는 식별자이고, 접근 제한은 5번 규칙이 맡는다.
+
+동작 방식:
+- 기록은 Firestore `users/{uid}` 문서의 `data` 필드(JSON 문자열)에 저장된다. 브라우저에도 그대로 저장되고, 변경 몇 초 뒤 계정으로 올라간다.
+- 로그인 전 이 브라우저에 쌓인 기록이 있으면 계정에 합칠지 묻는다.
+- 로그아웃하면 이 브라우저의 기록을 지운다(계정에는 남는다). 공용 PC에서 다음 사람과 섞이지 않게 하려는 것이다.
+- 파일(`file://`)로 연 페이지에서는 로그인할 수 없다. Pages 주소로 연다.
+- Firebase SDK는 로그인(auth)만 `vendor/firebase/`에 포함했고, Firestore는 REST API로 쓴다.
+
+### Gist 동기화 (고급)
+
+앱의 **계정·백업** 탭 → "고급: 기기 간 동기화 (GitHub Gist)"에서 Gist 권한만 있는 토큰을 넣고 연결한다. 기기마다 한 번씩.
    - Fine-grained token: Repository access는 Public repositories, Account permissions → **Gists: Read and write**만.
    - 기록은 네 계정의 비공개 Gist `math-again.json`에 저장되고, 변경 몇 초 뒤 자동으로 올라간다. 앱을 열 때 최신 기록을 받아 합친다(채점·활동 기록은 합집합, 나머지는 최근 값).
    - 토큰은 그 브라우저에만 저장되고 백업 파일·Gist에는 들어가지 않는다.
-   - 풀이 사진은 기록과 별도의 비공개 Gist("Math Again 풀이 사진", 사진 한 장 = 파일 하나)로 동기화된다. 기기 안에서는 IndexedDB에 저장되고, 기록에는 사진 id만 남는다. 한 기기에서 지운 사진은 다른 기기에서도 지워진다. 백업 파일(JSON)에는 사진도 들어간다.
 
 ## 커리큘럼 (63단원)
 
@@ -50,10 +81,12 @@
 index.html            앱 셸
 css/style.css         스타일 (라이트/다크)
 js/registry.js        콘텐츠 등록소 (MATH.addCourse)
-js/app.js             라우팅, 렌더링, 기록 저장
+js/app.js             라우팅, 렌더링, 기록 저장, 동기화(구글 로그인·Gist)
+js/firebase-config.js Firebase 웹 앱 설정(null이면 구글 로그인 꺼짐)
 content/h*_, u*_.js   과목별 콘텐츠 (MATH.addCourse)
 content/x_*.js        보강: 기존 단원 뒤에 증명·응용/증명 문제를 덧붙임 (MATH.extend)
 vendor/katex/         수식 렌더러 KaTeX (오프라인 동작용으로 포함, MIT)
+vendor/firebase/      Firebase JS SDK 13.5.1 app·auth compat (Apache-2.0, 설정이 있을 때만 로드)
 ```
 
 ## 콘텐츠 추가하기

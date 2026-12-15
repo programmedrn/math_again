@@ -30,12 +30,12 @@
   function setSync(msg, err) {
     syncMsg = msg; syncErr = !!err;
     const dot = document.getElementById('sync-dot');
-    if (dot) { dot.className = 'sync-dot ' + (err ? 'err' : syncing ? 'busy' : 'ok'); dot.title = msg; dot.hidden = !SY.token; }
+    if (dot) { dot.className = 'sync-dot ' + (err ? 'err' : syncing ? 'busy' : 'ok'); dot.title = msg; dot.hidden = !syncOn(); }
     const m = document.getElementById('sy-msg');
     if (m) { m.textContent = msg; m.classList.toggle('bad', !!err); }
   }
   function schedulePush() {
-    if (!SY.token) return;
+    if (!syncOn()) return;
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => syncNow(), 3000);
   }
@@ -85,11 +85,7 @@
         const key = t.t + t.result; if (seen.has(key)) return false; seen.add(key); return true;
       }).sort((p, q) => p.t - q.t);
       out.problems[k] = { attempts: att, work: (np[k] ? y.work : x.work) || '' };
-      const imgs = [...new Set((x.images || []).concat(y.images || []))].filter((id) => !(older.imgDel || {})[id] && !(newer.imgDel || {})[id]);
-      if (imgs.length) out.problems[k].images = imgs;
     });
-    out.imgDel = Object.assign({}, older.imgDel, newer.imgDel);
-    out.imgGist = newer.imgGist || older.imgGist;
     const seenLog = new Set();
     out.log = (older.log || []).concat(newer.log || []).filter((e) => {
       const key = e.t + '|' + e.type + '|' + (e.tid || '') + '|' + (e.i == null ? '' : e.i);
@@ -99,197 +95,166 @@
     out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
     return out;
   }
-  // opts.force: Gist를 읽지 않고 이 기기 기록으로 덮어쓴다(가져오기·초기화 뒤). opts.rerender: 바뀌면 화면 갱신.
-  async function syncNow(opts) {
-    opts = opts || {};
-    if (!SY.token) return;
-    if (syncing) { again = true; return; }
-    clearTimeout(pushTimer);
-    syncing = true; setSync('동기화 중…');
-    let changed = false;
-    try {
+  // ---------- 동기화 대상(백엔드) ----------
+  // 각 백엔드는 read() → {data, raw} 또는 null, write(content)를 가진다. 켜진 백엔드마다 읽고 합친 뒤 달라졌으면 쓴다.
+  const gistBackend = {
+    name: 'Gist',
+    on: () => !!SY.token,
+    async read() {
       if (!SY.gistId) { SY.gistId = await findGist(); saveSync(); }
-      let remoteTxt = null;
-      if (SY.gistId && !opts.force) {
-        const remote = await readGist(SY.gistId);
-        if (remote && remote.topics) {
-          remoteTxt = JSON.stringify(remote);
-          const before = JSON.stringify(S);
-          S = merge(S, remote);
-          persist();
-          changed = JSON.stringify(S) !== before;
-        }
-      }
-      const content = JSON.stringify(S);
+      if (!SY.gistId) return null;
+      const data = await readGist(SY.gistId);
+      return data ? { data, raw: JSON.stringify(data) } : null;
+    },
+    async write(content) {
       const body = { files: { [GIST_FILE]: { content } } };
       if (!SY.gistId) {
         const g = await gh('/gists', { method: 'POST', body: JSON.stringify(Object.assign({ description: 'Math Again 자습 기록 (자동 동기화)', public: false }, body)) });
-        SY.gistId = g.id;
-      } else if (content !== remoteTxt) {
-        await gh('/gists/' + SY.gistId, { method: 'PATCH', body: JSON.stringify(body) });
+        SY.gistId = g.id; saveSync();
+      } else await gh('/gists/' + SY.gistId, { method: 'PATCH', body: JSON.stringify(body) });
+    },
+  };
+
+  // ---------- 계정 로그인 (Firebase 구글 로그인 + Firestore) ----------
+  // js/firebase-config.js에 설정이 있을 때만 켜진다. 기록은 Firestore의 users/{uid} 문서(data 필드, JSON 문자열)에 저장한다.
+  // Firestore SDK 대신 REST API를 쓴다(인증 토큰만 있으면 되고 SDK가 600KB라서).
+  const FB_CFG = window.FIREBASE_CONFIG || null;
+  let fbUser = null, fbReady = false, fbErr = '';
+  const fbDoc = () => 'https://firestore.googleapis.com/v1/projects/' + encodeURIComponent(FB_CFG.projectId) + '/databases/(default)/documents/users/' + encodeURIComponent(fbUser.uid);
+  async function fs(url, opts) {
+    const tok = await fbUser.getIdToken();
+    const r = await fetch(url, Object.assign({}, opts, { headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' } }));
+    if (r.status === 404) return null;
+    if (!r.ok) {
+      if (r.status === 403) throw new Error('Firestore 권한 거부(보안 규칙 확인) · 403');
+      throw new Error('Firestore 응답 ' + r.status);
+    }
+    return r.json();
+  }
+  const fbBackend = {
+    name: '계정',
+    on: () => !!fbUser,
+    async read() {
+      const d = await fs(fbDoc());
+      const raw = d && d.fields && d.fields.data && d.fields.data.stringValue;
+      return raw ? { data: JSON.parse(raw), raw } : null;
+    },
+    async write(content) {
+      await fs(fbDoc() + '?updateMask.fieldPaths=data&updateMask.fieldPaths=updatedAt', {
+        method: 'PATCH',
+        body: JSON.stringify({ fields: { data: { stringValue: content }, updatedAt: { integerValue: String(S.updatedAt || 0) } } }),
+      });
+    },
+  };
+  const BACKENDS = [fbBackend, gistBackend];
+  const syncOn = () => BACKENDS.some((b) => b.on());
+
+  function loadScript(src) {
+    return new Promise((res, rej) => {
+      const el = document.createElement('script');
+      el.src = src; el.onload = res; el.onerror = () => rej(new Error(src + ' 로드 실패'));
+      document.head.appendChild(el);
+    });
+  }
+  function fbMessage(e) {
+    const c = (e && e.code) || '';
+    if (c === 'auth/unauthorized-domain') return '이 주소가 Firebase 승인 도메인에 없어 (Authentication → Settings → Authorized domains)';
+    if (c === 'auth/popup-closed-by-user' || c === 'auth/cancelled-popup-request') return '로그인을 취소했어';
+    if (c === 'auth/operation-not-supported-in-this-environment') return '파일로 연 페이지에서는 로그인할 수 없어. 웹 주소(https)로 열어 줘';
+    return (e && e.message) || String(e);
+  }
+  function hasRecord() { return Object.keys(S.problems).length > 0 || Object.keys(S.topics).length > 0 || Object.keys(S.journal).length > 0; }
+  async function fbInit() {
+    if (!FB_CFG) return;
+    try {
+      if (!window.firebase) {
+        await loadScript('vendor/firebase/firebase-app-compat.js');
+        await loadScript('vendor/firebase/firebase-auth-compat.js');
       }
-      await syncImages();
-      SY.last = Date.now(); saveSync();
+      if (!firebase.apps.length) firebase.initializeApp(FB_CFG);
+      firebase.auth().getRedirectResult().catch((e) => { fbErr = fbMessage(e); refreshAccount(); });
+      firebase.auth().onAuthStateChanged((u) => {
+        fbReady = true;
+        if (u && (!fbUser || fbUser.uid !== u.uid)) {
+          // 이 브라우저를 다른 계정이 쓰던 흔적이면 그 기록은 버린다. 로그인 전 기록이면 합칠지 묻는다.
+          if (SY.fbUid && SY.fbUid !== u.uid) { S = blank(); persist(); }
+          else if (!SY.fbUid && hasRecord() && !confirm('이 브라우저에 있던 기록을 이 계정(' + (u.email || '구글 계정') + ')에 합칠까?\n취소하면 이 브라우저 기록은 지우고 계정 기록만 불러와.')) { S = blank(); persist(); }
+          SY.fbUid = u.uid; saveSync();
+          fbUser = u; fbErr = '';
+          refreshAccount();
+          syncNow({ rerender: true });
+        } else if (!u) { fbUser = null; refreshAccount(); }
+      });
+    } catch (e) { fbErr = fbMessage(e); fbReady = true; refreshAccount(); }
+  }
+  async function fbLogin() {
+    const auth = firebase.auth(), prov = new firebase.auth.GoogleAuthProvider();
+    try { await auth.signInWithPopup(prov); }
+    catch (e) {
+      if (e && e.code === 'auth/popup-blocked') return auth.signInWithRedirect(prov);
+      fbErr = fbMessage(e); refreshAccount();
+    }
+  }
+  async function fbLogout() {
+    if (!confirm('로그아웃하면 이 브라우저의 기록도 지워 (계정에는 그대로 남아 있어). 계속할까?')) return;
+    if (pushTimer || syncing) await syncNow();
+    await firebase.auth().signOut();
+    fbUser = null; delete SY.fbUid; saveSync();
+    S = blank(); persist();
+    setSync('');
+    refreshAccount(); route();
+  }
+  // 상단 계정 버튼과 설정 화면 갱신
+  function refreshAccount() {
+    const el = document.getElementById('acct');
+    if (el) {
+      el.hidden = !FB_CFG || !fbReady;
+      el.textContent = fbUser ? (fbUser.displayName || fbUser.email || '내 계정').split(' ')[0] : '로그인';
+      el.title = fbUser ? (fbUser.email || '') + ' · 동기화·계정 설정' : '구글 계정으로 로그인하면 진행 기록이 계정에 저장돼';
+    }
+    setSync(syncMsg, syncErr);
+    if (location.hash === '#/settings') viewSettings();
+  }
+
+  // opts.force: 원격을 읽지 않고 이 기기 기록으로 덮어쓴다(가져오기·초기화 뒤). opts.rerender: 바뀌면 화면 갱신.
+  async function syncNow(opts) {
+    opts = opts || {};
+    const list = BACKENDS.filter((b) => b.on());
+    if (!list.length) return;
+    if (syncing) { again = true; return; }
+    clearTimeout(pushTimer); pushTimer = null;
+    syncing = true; setSync('동기화 중…');
+    let changed = false;
+    const errs = [];
+    try {
+      for (const be of list) {
+        try {
+          let raw = null;
+          if (!opts.force) {
+            const r = await be.read();
+            if (r && r.data && r.data.topics) {
+              raw = r.raw;
+              const before = JSON.stringify(S);
+              S = merge(S, r.data);
+              persist();
+              if (JSON.stringify(S) !== before) changed = true;
+            }
+          }
+          const content = JSON.stringify(S);
+          if (content !== raw) await be.write(content);
+        } catch (e) { errs.push(be.name + ': ' + e.message); }
+      }
+      // 두 번째 백엔드에서 새로 받아 합친 내용은 첫 번째에도 올려야 한다
+      if (changed && list.length > 1) again = true;
       syncing = false;
-      setSync('동기화됨 ' + fmtTime(SY.last));
+      if (errs.length) setSync('동기화 실패 · ' + errs.join(' / '), true);
+      else { SY.last = Date.now(); saveSync(); setSync('동기화됨 ' + fmtTime(SY.last)); }
       const typing = document.activeElement && /TEXTAREA|INPUT/.test(document.activeElement.tagName);
-      if ((changed || imgChanged) && opts.rerender && !typing) route();
-      else if (imgChanged) hydrateImages(document);
-      imgChanged = false;
-    } catch (e) {
-      syncing = false;
-      setSync('동기화 실패: ' + e.message, true);
+      if (changed && opts.rerender && !typing) route();
     } finally {
       syncing = false;
       if (again) { again = false; schedulePush(); }
     }
-  }
-
-  // ---------- 풀이 사진 ----------
-  // 사진은 localStorage(약 5MB)에 넣지 않고 IndexedDB에 저장한다. 기록(S)에는 사진 id만 둔다.
-  // 동기화: 기록 Gist와 별도인 '사진 Gist'에 사진 한 장당 파일 하나(img-<id>.txt, data URL)로 올린다.
-  // 기록 Gist를 매번 읽을 때 사진까지 내려받지 않도록 분리했다.
-  const IMG_README = 'math-again-photos.md';
-  let dbp = null, imgChanged = false;
-  function db() {
-    if (!dbp) dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('mathAgain.img', 1);
-      r.onupgradeneeded = () => r.result.createObjectStore('imgs', { keyPath: 'id' });
-      r.onsuccess = () => res(r.result);
-      r.onerror = () => rej(r.error);
-    });
-    return dbp;
-  }
-  async function idb(mode, fn) {
-    const d = await db();
-    return new Promise((res, rej) => {
-      const tx = d.transaction('imgs', mode), st = tx.objectStore('imgs');
-      const r = fn(st);
-      tx.oncomplete = () => res(r && r.result);
-      tx.onerror = () => rej(tx.error);
-    });
-  }
-  const imgGet = (id) => idb('readonly', (st) => st.get(id));
-  const imgPut = (rec) => idb('readwrite', (st) => st.put(rec));
-  const imgDelLocal = (id) => idb('readwrite', (st) => st.delete(id));
-  const imgAll = () => idb('readonly', (st) => st.getAll());
-  const imgClear = () => idb('readwrite', (st) => st.clear());
-  const imgFile = (id) => 'img-' + id + '.txt';
-
-  // 긴 변을 1600px 이하로 줄이고 JPEG로 압축(손글씨가 읽힐 정도, 보통 150~350KB).
-  function compressImage(file) {
-    return new Promise((res, rej) => {
-      const url = URL.createObjectURL(file);
-      const im = new Image();
-      im.onload = () => {
-        const k = Math.min(1, 1600 / Math.max(im.naturalWidth, im.naturalHeight));
-        const c = document.createElement('canvas');
-        c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
-        const g = c.getContext('2d');
-        g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-        g.drawImage(im, 0, 0, c.width, c.height);
-        URL.revokeObjectURL(url);
-        res(c.toDataURL('image/jpeg', 0.75));
-      };
-      im.onerror = () => { URL.revokeObjectURL(url); rej(new Error('이미지를 읽지 못했어')); };
-      im.src = url;
-    });
-  }
-  function newImgId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-  function allImageIds() {
-    const ids = new Set();
-    Object.values(S.problems).forEach((p) => (p.images || []).forEach((id) => ids.add(id)));
-    return ids;
-  }
-  async function findImgGist() {
-    for (let page = 1; page <= 10; page++) {
-      const list = await gh('/gists?per_page=100&page=' + page);
-      const g = list.find((x) => x.files && x.files[IMG_README]);
-      if (g) return g.id;
-      if (list.length < 100) break;
-    }
-    return null;
-  }
-  async function syncImages() {
-    const del = S.imgDel || {};
-    const local = await imgAll().catch(() => null);
-    if (!local) return;
-    const have = new Map(local.map((r) => [r.id, r]));
-    // 다른 기기에서 지운 사진은 여기서도 지운다
-    for (const r of local) if (del[r.id] && !r.delQueued) { await imgDelLocal(r.id); have.delete(r.id); imgChanged = true; }
-    const refs = allImageIds();
-    const toUp = [...have.values()].filter((r) => !r.up && !r.delQueued && refs.has(r.id));
-    const toDel = [...have.values()].filter((r) => r.delQueued);
-    const missing = [...refs].filter((id) => !have.has(id) && !del[id]);
-    if (!toUp.length && !toDel.length && !missing.length) return;
-    if (!S.imgGist) {
-      const found = await findImgGist();
-      if (found) S.imgGist = found;
-      else if (toUp.length) {
-        const g = await gh('/gists', { method: 'POST', body: JSON.stringify({ description: 'Math Again 풀이 사진 (자동 동기화)', public: false, files: { [IMG_README]: { content: 'Math Again 앱이 풀이 사진을 동기화하는 Gist야. 파일 하나가 사진 한 장(data URL)이야.' } } }) });
-        S.imgGist = g.id;
-      }
-      if (S.imgGist) { persist(); again = true; } // 기록 Gist에도 사진 Gist id를 남긴다
-    }
-    if (!S.imgGist) return;
-    // 올리기: 한 번에 약 3MB씩
-    for (let k = 0; k < toUp.length;) {
-      const files = {}; let size = 0;
-      while (k < toUp.length && (size === 0 || size + toUp[k].data.length < 3e6)) { files[imgFile(toUp[k].id)] = { content: toUp[k].data }; size += toUp[k].data.length; k++; }
-      await gh('/gists/' + S.imgGist, { method: 'PATCH', body: JSON.stringify({ files }) });
-      for (const id of Object.keys(files)) { const r = have.get(id.slice(4, -4)); r.up = true; await imgPut(r); }
-    }
-    // 지우기(이미 올라간 사진만 대기열에 들어온다). 이미 없는 파일이면 실패해도 넘어간다.
-    for (const r of toDel) {
-      if (r.up) { try { await gh('/gists/' + S.imgGist, { method: 'PATCH', body: JSON.stringify({ files: { [imgFile(r.id)]: null } }) }); } catch (e) { if (!/422|404/.test(e.message)) throw e; } }
-      await imgDelLocal(r.id);
-    }
-    // 내려받기: 이 기기에 없는 사진
-    if (missing.length) {
-      const g = await gh('/gists/' + S.imgGist);
-      for (const id of missing) {
-        const f = g.files && g.files[imgFile(id)];
-        if (!f) continue;
-        const data = f.truncated || !f.content ? await (await fetch(f.raw_url)).text() : f.content;
-        if (/^data:image\//.test(data)) { await imgPut({ id, data, up: true, t: Date.now() }); imgChanged = true; }
-      }
-    }
-  }
-  async function addImages(tid, i, files) {
-    for (const f of files) {
-      const data = await compressImage(f);
-      const id = newImgId();
-      await imgPut({ id, data, up: false, t: Date.now() });
-      const ps = pstate(pid(tid, i));
-      (ps.images = ps.images || []).push(id);
-      addLog('photo', { tid, i });
-    }
-    save();
-  }
-  async function removeImage(tid, i, id) {
-    const ps = pstate(pid(tid, i));
-    ps.images = (ps.images || []).filter((x) => x !== id);
-    if (!ps.images.length) delete ps.images;
-    (S.imgDel = S.imgDel || {})[id] = Date.now();
-    const r = await imgGet(id).catch(() => null);
-    if (r && r.up) { r.delQueued = true; await imgPut(r); } else await imgDelLocal(id).catch(() => {});
-    save();
-  }
-  function hydrateImages(root) {
-    root.querySelectorAll('img[data-img]').forEach((el) => {
-      imgGet(el.dataset.img).then((r) => {
-        if (r && r.data) { el.src = r.data; el.parentNode.classList.remove('wait'); }
-        else el.parentNode.classList.add('wait');
-      }).catch(() => el.parentNode.classList.add('wait'));
-    });
-  }
-  function openLightbox(src) {
-    const d = document.createElement('div');
-    d.className = 'lightbox';
-    d.innerHTML = '<img alt="풀이 사진"><button class="btn" aria-label="닫기">닫기 ✕</button>';
-    d.querySelector('img').src = src;
-    d.onclick = () => d.remove();
-    document.body.appendChild(d);
   }
 
   const DEFAULT_SHOWN = 2;
@@ -584,14 +549,10 @@
     let h = '<div class="box problem' + (lr ? ' r-' + lr : '') + '" data-p="' + i + '">';
     h += '<h3>문제 ' + (i + 1) + (p.title ? '. ' + esc(p.title) : '') + ' <span class="diff d' + (p.difficulty || 1) + '">' + DIFF[p.difficulty || 1] + '</span>' + (p.kind ? ' <span class="kind k-' + esc(p.kind) + '">' + esc(p.kind) + '</span>' : '') + (p.source ? ' <span class="src">' + esc(p.source) + '</span>' : '') + '</h3>';
     h += md(p.problem);
-    const imgs = ps.images || [];
-    const tags = [ps.work ? '작성됨' : '', imgs.length ? '사진 ' + imgs.length + '장' : ''].filter(Boolean).join(' · ');
-    h += '<details class="work"><summary>내 풀이 메모' + (tags ? ' (' + tags + ')' : '') + '</summary>'
+    h += '<details class="work"><summary>내 풀이 메모' + (ps.work ? ' (작성됨)' : '') + '</summary>'
       + '<textarea data-work="' + i + '" rows="5" placeholder="풀이 과정을 적어 둬. $x^2$, $$\\int_0^1 f\\,dx$$ 처럼 수식도 돼.">' + esc(ps.work) + '</textarea>'
       + '<div class="preview work-preview">' + (ps.work.trim() ? md(ps.work) : '') + '</div>'
-      + '<div class="photos">' + imgs.map((id) => '<span class="ph wait"><img data-img="' + esc(id) + '" alt="풀이 사진"><button class="ph-del" data-del="' + esc(id) + '" title="사진 삭제">✕</button></span>').join('')
-      + '<label class="btn ph-add">📷 사진 추가<input type="file" accept="image/*" multiple hidden data-photo="' + i + '"></label></div>'
-      + '<p class="muted small ph-msg"></p></details>';
+      + '</details>';
     if (p.hint) h += '<details><summary>힌트</summary><div class="sol">' + md(p.hint) + '</div></details>';
     h += '<details><summary>정답·풀이</summary><div class="sol">' + (p.answer ? '<p class="answer"><b>답:</b> ' + md(p.answer).replace(/^<p>|<\/p>$/g, '') + '</p>' : '') + md(p.solution) + '</div></details>';
     h += '<div class="grade">채점: ' + Object.keys(RESULT).map((k) => '<button data-grade="' + k + '" class="g-' + k + (lr === k ? ' on' : '') + '">' + RESULT[k] + '</button>').join('');
@@ -672,33 +633,7 @@
         clearTimeout(wt);
         wt = setTimeout(() => { save(); pv.innerHTML = ta.value.trim() ? md(ta.value) : ''; typeset(pv); }, 500);
       };
-      const rerender = () => {
-        const tmp = document.createElement('div');
-        tmp.innerHTML = problemBox(tid, i);
-        const nb = tmp.firstChild;
-        if (box.dataset.tid) nb.dataset.tid = box.dataset.tid;
-        const open = [...box.querySelectorAll('details')].map((d) => d.open);
-        box.replaceWith(nb);
-        nb.querySelectorAll('details').forEach((d, k) => { d.open = !!open[k]; });
-        typeset(nb);
-        bindProblems({ querySelectorAll: () => [nb] });
-      };
-      const inp = box.querySelector('[data-photo]');
-      if (inp) inp.onchange = () => {
-        const files = [...inp.files];
-        if (!files.length) return;
-        box.querySelector('.ph-msg').textContent = '사진 저장 중…';
-        addImages(tid, i, files).then(rerender).catch((e) => { box.querySelector('.ph-msg').textContent = '사진 저장 실패: ' + e.message; });
-      };
-      box.querySelectorAll('[data-del]').forEach((b) => {
-        b.onclick = (e) => {
-          e.preventDefault();
-          if (!confirm('이 사진을 지울까? (동기화된 다른 기기에서도 지워져)')) return;
-          removeImage(tid, i, b.dataset.del).then(rerender);
-        };
-      });
-      box.querySelectorAll('img[data-img]').forEach((im) => { im.onclick = () => { if (im.src) openLightbox(im.src); }; });
-      hydrateImages(box);
+
     });
   }
 
@@ -771,8 +706,18 @@
   }
 
   function viewSettings() {
-    let h = '<h1>동기화와 백업</h1>';
-    h += '<section class="panel"><h2>기기 간 동기화 (GitHub Gist)</h2>'
+    let h = '<h1>계정·동기화·백업</h1><p id="sy-msg" class="muted small"></p>';
+    if (FB_CFG) {
+      h += '<section class="panel"><h2>계정 (구글 로그인)</h2>';
+      if (fbUser) h += '<p>로그인됨: <b>' + esc(fbUser.displayName || '') + '</b> <span class="muted">' + esc(fbUser.email || '') + '</span></p>'
+        + '<p>진도·채점·풀이 메모·노트·일지가 이 계정에 저장돼. 다른 기기에서 같은 계정으로 로그인하면 그대로 이어져.</p>'
+        + '<p><button class="btn primary" id="fb-now">지금 동기화</button> <button class="btn" id="fb-out">로그아웃</button></p>';
+      else h += '<p>구글 계정으로 로그인하면 진행 기록이 계정에 저장돼서 폰·PC 어디서든 이어서 공부할 수 있어. 사람마다 자기 계정에 따로 저장돼.</p>'
+        + '<p><button class="btn primary" id="fb-in"' + (fbReady ? '' : ' disabled') + '>Google로 로그인</button></p>';
+      if (fbErr) h += '<p class="small bad-text">' + esc(fbErr) + '</p>';
+      h += '</section>';
+    }
+    h += '<details class="panel adv"' + (SY.token || !FB_CFG ? ' open' : '') + '><summary><h2>' + (FB_CFG ? '고급: ' : '') + '기기 간 동기화 (GitHub Gist)</h2></summary>'
       + '<p>기록을 네 GitHub 계정의 <b>비공개 Gist</b>에 저장해서 폰·PC 어디서든 이어서 공부할 수 있어. 기록이 바뀌면 몇 초 뒤 자동으로 올라가고, 앱을 열 때 최신 기록을 받아 와서 합쳐.</p>'
       + '<ol class="small"><li>GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>'
       + '<li>Repository access는 <b>Public repositories</b>(저장소 권한 없음)로 두고, <b>Account permissions → Gists: Read and write</b>만 켠다. (Classic 토큰이면 <code>gist</code> 범위 하나만)</li>'
@@ -781,18 +726,23 @@
         ? '<p>연결됨: 토큰 <code>…' + esc(SY.token.slice(-4)) + '</code>' + (SY.gistId ? ' · Gist <a href="https://gist.github.com/' + esc(SY.gistId) + '" target="_blank" rel="noopener">' + esc(SY.gistId.slice(0, 8)) + '…</a>' : '') + '</p>'
           + '<p><button class="btn primary" id="sy-now">지금 동기화</button> <button class="btn" id="sy-off">연결 해제</button></p>'
         : '<p><input type="password" id="sy-token" placeholder="github_pat_… 또는 ghp_…" autocomplete="off" style="width:100%;max-width:28em"> <button class="btn primary" id="sy-save">연결</button></p>')
-      + '<p id="sy-msg" class="muted small"></p>'
-      + '<p class="muted small">토큰은 이 브라우저에만 저장되고 백업 파일에는 들어가지 않아. 같은 github.io 주소의 다른 페이지도 이 저장소를 읽을 수 있으니, 꼭 Gist 권한만 있는 토큰을 써.</p></section>';
-    h += '<section class="panel"><h2>내보내기</h2><p>모든 기록(진도, 채점, 풀이 메모·사진, 노트, 일지)을 JSON 파일로 내려받아.</p><button class="btn primary" id="export">백업 파일 받기</button></section>';
+      + '<p class="muted small">토큰은 이 브라우저에만 저장되고 백업 파일에는 들어가지 않아. 같은 github.io 주소의 다른 페이지도 이 저장소를 읽을 수 있으니, 꼭 Gist 권한만 있는 토큰을 써.</p></details>';
+    h += '<section class="panel"><h2>내보내기</h2><p>모든 기록(진도, 채점, 풀이 메모, 노트, 일지)을 JSON 파일로 내려받아.</p><button class="btn primary" id="export">백업 파일 받기</button></section>';
     h += '<section class="panel"><h2>가져오기</h2><p>백업 파일을 불러오면 지금 기록을 <b>덮어써</b>.</p><input type="file" id="import" accept="application/json,.json"><p id="imp-msg" class="muted small"></p></section>';
     h += '<section class="panel danger"><h2>초기화</h2><p>이 브라우저의 기록을 모두 지워. 되돌릴 수 없어.</p><button class="btn" id="reset">모든 기록 지우기</button></section>';
     mount(h, 'settings');
     setSync(syncMsg || (SY.last ? '마지막 동기화 ' + fmtTime(SY.last) : ''), syncErr);
+    const fbIn = document.getElementById('fb-in');
+    if (fbIn) fbIn.onclick = fbLogin;
+    const fbOut = document.getElementById('fb-out');
+    if (fbOut) fbOut.onclick = fbLogout;
+    const fbNow = document.getElementById('fb-now');
+    if (fbNow) fbNow.onclick = () => syncNow({ rerender: false });
     const bySave = document.getElementById('sy-save');
     if (bySave) bySave.onclick = () => {
       const tok = document.getElementById('sy-token').value.trim();
       if (!tok) return;
-      SY = { token: tok }; saveSync();
+      SY.token = tok; delete SY.gistId; saveSync();
       viewSettings();
       syncNow({ rerender: false }).then(() => { if (location.hash === '#/settings') viewSettings(); });
     };
@@ -801,13 +751,10 @@
     const byOff = document.getElementById('sy-off');
     if (byOff) byOff.onclick = () => {
       if (!confirm('이 기기의 동기화 연결을 해제할까? (기록과 Gist는 그대로 남아)')) return;
-      SY = {}; saveSync(); setSync(''); viewSettings();
+      delete SY.token; delete SY.gistId; saveSync(); setSync(''); viewSettings();
     };
-    document.getElementById('export').onclick = async () => {
-      const images = {};
-      const ids = allImageIds();
-      (await imgAll().catch(() => [])).forEach((r) => { if (ids.has(r.id)) images[r.id] = r.data; });
-      const blob = new Blob([JSON.stringify(Object.assign({}, S, { images }), null, 2)], { type: 'application/json' });
+    document.getElementById('export').onclick = () => {
+      const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = 'math-again-backup-' + today() + '.json';
@@ -817,17 +764,11 @@
     document.getElementById('import').onchange = (e) => {
       const f = e.target.files[0];
       if (!f) return;
-      f.text().then(async (txt) => {
+      f.text().then((txt) => {
         try {
           const data = JSON.parse(txt);
           if (!data || typeof data !== 'object' || !data.topics) throw new Error('형식이 맞지 않아');
-          const images = data.images || {};
-          delete data.images;
           S = Object.assign(blank(), data);
-          for (const id of Object.keys(images)) {
-            const old = await imgGet(id).catch(() => null);
-            await imgPut({ id, data: images[id], up: !!(old && old.up), t: Date.now() });
-          }
           save();
           syncNow({ force: true });
           document.getElementById('imp-msg').textContent = '불러왔어.';
@@ -837,7 +778,7 @@
       });
     };
     document.getElementById('reset').onclick = () => {
-      if (confirm('정말 모든 기록을 지울까?')) { imgClear().catch(() => {}); S = blank(); save(); syncNow({ force: true }); viewHome(); location.hash = '#/'; }
+      if (confirm('정말 모든 기록을 지울까?')) { S = blank(); save(); syncNow({ force: true }); viewHome(); location.hash = '#/'; }
     };
   }
 
@@ -871,13 +812,18 @@
   const topbarEl = document.querySelector('.topbar');
   if (topbarEl) {
     const dot = document.createElement('a');
-    dot.id = 'sync-dot'; dot.href = '#/settings'; dot.className = 'sync-dot'; dot.hidden = !SY.token;
+    dot.id = 'sync-dot'; dot.href = '#/settings'; dot.className = 'sync-dot'; dot.hidden = !syncOn();
     topbarEl.appendChild(dot);
+    const acct = document.createElement('button');
+    acct.id = 'acct'; acct.className = 'acct'; acct.hidden = true;
+    acct.onclick = () => { if (fbUser) location.hash = '#/settings'; else fbLogin(); };
+    topbarEl.appendChild(acct);
   }
   route();
-  if (SY.token) syncNow({ rerender: true });
+  if (syncOn()) syncNow({ rerender: true });
+  fbInit();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden' && pushTimer) syncNow();
-    else if (document.visibilityState === 'visible' && SY.token && Date.now() - (SY.last || 0) > 60000) syncNow({ rerender: true });
+    else if (document.visibilityState === 'visible' && syncOn() && Date.now() - (SY.last || 0) > 60000) syncNow({ rerender: true });
   });
 })();
