@@ -4,14 +4,26 @@
 
 ## 쓰는 법
 
-- `index.html`을 브라우저로 열거나, GitHub Pages 같은 정적 호스팅에 올리면 된다.
+- `index.html`을 브라우저로 열거나, GitHub Pages 같은 정적 호스팅에 올리면 된다 (아래 "온라인으로 쓰기").
 - 단원마다 **개념 → 증명 → 풀이 예시(기본 2개) → 연습문제(기본 2개) → 정리 노트** 순서.
   - 증명은 명제를 먼저 보고 스스로 시도한 뒤 펼친다.
   - "풀이 예시 더 보기", "문제 더 풀기"로 한 개씩 더 꺼낼 수 있다.
   - 문제마다 힌트 → 정답·풀이를 확인하고 **맞힘 / 부분 / 틀림**으로 스스로 채점한다.
 - **복습** 탭: 마지막 채점이 "부분"이나 "틀림"인 문제와 이해도를 낮게 매긴 단원이 모인다.
 - **자습 기록** 탭: 날짜별 공부 시간·일지, 16주 활동 히트맵, 날짜별로 공부한 단원과 채점 기록.
-- 기록은 브라우저 `localStorage`에 저장된다. 기기를 바꾸거나 브라우저 데이터를 지우기 전에 **백업** 탭에서 JSON으로 내보내 두자.
+- 문제에는 난이도(기본·보통·도전)와 유형 배지(**응용**: 실제 상황·다른 분야에의 적용, **증명**: 증명형)가 붙는다.
+- 기록은 브라우저 `localStorage`에 저장된다. **동기화·백업** 탭에서 GitHub Gist 동기화를 켜거나 JSON으로 내보낼 수 있다.
+
+## 온라인으로 쓰기 (GitHub Pages + Gist 동기화)
+
+1. 저장소를 공개로 전환: Settings → General → Danger Zone → Change visibility → Public.
+   (비공개 저장소의 Pages는 유료 플랜이 필요하다. 저장소에는 콘텐츠만 있고 개인 기록은 들어가지 않는다.)
+2. Settings → Pages → Build and deployment → Source: **Deploy from a branch**, Branch: 이 앱이 있는 브랜치, 폴더 `/ (root)` → Save.
+   몇 분 뒤 `https://<사용자명>.github.io/math_again/`에서 열린다.
+3. 앱의 **동기화·백업** 탭에서 Gist 권한만 있는 토큰을 넣고 연결한다. 기기마다 한 번씩.
+   - Fine-grained token: Repository access는 Public repositories, Account permissions → **Gists: Read and write**만.
+   - 기록은 네 계정의 비공개 Gist `math-again.json`에 저장되고, 변경 몇 초 뒤 자동으로 올라간다. 앱을 열 때 최신 기록을 받아 합친다(채점·활동 기록은 합집합, 나머지는 최근 값).
+   - 토큰은 그 브라우저에만 저장되고 백업 파일·Gist에는 들어가지 않는다.
 
 ## 커리큘럼 (63단원)
 
@@ -37,13 +49,15 @@ index.html            앱 셸
 css/style.css         스타일 (라이트/다크)
 js/registry.js        콘텐츠 등록소 (MATH.addCourse)
 js/app.js             라우팅, 렌더링, 기록 저장
-content/*.js          과목별 콘텐츠
+content/h*_, u*_.js   과목별 콘텐츠 (MATH.addCourse)
+content/x_*.js        보강: 기존 단원 뒤에 증명·응용/증명 문제를 덧붙임 (MATH.extend)
 vendor/katex/         수식 렌더러 KaTeX (오프라인 동작용으로 포함, MIT)
 ```
 
 ## 콘텐츠 추가하기
 
 `content/` 아래 과목 파일에 단원 객체를 추가하거나, 새 파일을 만들고 `index.html`에 `<script>`로 등록한다.
+이미 있는 단원에 문제를 더할 때는 `MATH.extend('단원id', { proofs, examples, problems })`를 쓰는 보강 파일을 과목 파일들 **뒤**에 등록한다.
 
 ```js
 {
@@ -53,10 +67,10 @@ vendor/katex/         수식 렌더러 KaTeX (오프라인 동작용으로 포�
   concept: M`개념 본문 (마크다운 일부 + $수식$)`,
   proofs:   [{ title, statement, proof }],
   examples: [{ title, problem, solution }],             // 앞의 2개가 기본으로 보임
-  problems: [{ difficulty: 1|2|3, problem, hint, answer, solution }],
+  problems: [{ difficulty: 1|2|3, kind?: '응용'|'증명', title?, problem, hint, answer, solution }],
 }
 ```
 
-- 본문은 `M` (= `String.raw`) 템플릿으로 써서 LaTeX 백슬래시를 그대로 쓴다. `${`는 쓰지 말 것.
+- 본문은 `M` (= `String.raw`) 템플릿으로 써서 LaTeX 백슬래시를 그대로 쓴다. `${`는 쓰지 말 것(`${}_nC_r` 대신 `$_nC_r`). 제목에 백슬래시가 있으면 제목도 `M` 템플릿으로.
 - 지원하는 서식: 빈 줄로 문단 구분, `- ` 목록, `1. ` 번호 목록, `> ` 강조 상자, `**굵게**`, `$...$`, `$$...$$`, `| a | b |` 표(둘째 줄은 `|---|---|`).
 - 이미 공부한 기록이 있는 단원·문제의 `id`나 문제 순서를 바꾸면 기존 채점 기록이 다른 문제에 붙는다. 문제는 끝에 추가하는 편이 안전하다.

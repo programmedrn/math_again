@@ -577,7 +577,7 @@
   }
 
   function viewSettings() {
-    let h = '<h1>백업과 복원</h1>';
+    let h = '<h1>동기화와 백업</h1>';
     h += '<section class="panel"><h2>기기 간 동기화 (GitHub Gist)</h2>'
       + '<p>기록을 네 GitHub 계정의 <b>비공개 Gist</b>에 저장해서 폰·PC 어디서든 이어서 공부할 수 있어. 기록이 바뀌면 몇 초 뒤 자동으로 올라가고, 앱을 열 때 최신 기록을 받아 와서 합쳐.</p>'
       + '<ol class="small"><li>GitHub → Settings → Developer settings → Personal access tokens → <b>Fine-grained tokens</b> → Generate new token</li>'
