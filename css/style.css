@@ -106,6 +106,8 @@ select, input[type=number] { font: inherit; padding: .2rem .4rem; border: 1px so
 .box.proof { border-left-color: #8a63d2; }
 .box.example { border-left-color: var(--accent); }
 .box.problem { border-left-color: var(--muted); }
+.box.easy { border-left-color: #2e9d6a; background: rgba(46,157,106,.06); }
+.box.easy h3 { margin-top: 0; color: #2e9d6a; }
 .box.problem.r-ok { border-left-color: var(--ok); }
 .box.problem.r-partial { border-left-color: var(--partial); }
 .box.problem.r-wrong { border-left-color: var(--wrong); }

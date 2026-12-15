@@ -540,7 +540,9 @@ service cloud.firestore {
     h += '<span class="rating" title="이해도 자가 평가">이해도 ' + [1, 2, 3, 4, 5].map((n) => '<button data-rate="' + n + '" class="' + (ts.rating >= n ? 'on' : '') + '">★</button>').join('') + '</span></div>';
     h += '<ol class="steps"><li><a href="#s-concept">개념</a></li><li><a href="#s-proof">증명</a></li><li><a href="#s-example">풀이 예시</a></li><li><a href="#s-problem">연습문제</a></li><li><a href="#s-note">정리 노트</a></li></ol></header>';
 
-    h += '<section id="s-concept" class="panel"><h2><span class="num">1</span> 개념</h2>' + md(t.concept) + '</section>';
+    h += '<section id="s-concept" class="panel"><h2><span class="num">1</span> 개념</h2>'
+      + (t.easy ? '<div class="box easy"><h3>쉽게 말하면</h3>' + md(t.easy) + '</div>' : '')
+      + md(t.concept) + '</section>';
 
     h += '<section id="s-proof" class="panel"><h2><span class="num">2</span> 증명</h2><p class="muted">명제를 읽고 먼저 스스로 증명을 시도한 다음 펼쳐 봐.</p>';
     t.proofs.forEach((p, i) => {

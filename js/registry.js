@@ -19,5 +19,6 @@ window.MATH = {
     const t = this.topics[id];
     if (!t) throw new Error('없는 단원 id: ' + id);
     ['proofs', 'examples', 'problems'].forEach((k) => { if (more[k]) t[k] = t[k].concat(more[k]); });
+    if (more.easy) t.easy = more.easy; // '쉽게 말하면' 풀어쓴 설명
   },
 };
