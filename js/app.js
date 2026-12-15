@@ -69,6 +69,12 @@
       if (lines.every((l) => /^\s*\d+[.)] /.test(l) || /^\s{2,}\S/.test(l))) {
         return '<ol>' + joinItems(lines, /^\s*\d+[.)] /).map((l) => '<li>' + inline(l) + '</li>').join('') + '</ol>';
       }
+      if (lines.length >= 2 && lines.every((l) => /^\|.*\|\s*$/.test(l)) && /^\|[\s:|-]+\|\s*$/.test(lines[1])) {
+        const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => inline(c.trim()));
+        const head = '<tr>' + cells(lines[0]).map((c) => '<th>' + c + '</th>').join('') + '</tr>';
+        const body = lines.slice(2).map((l) => '<tr>' + cells(l).map((c) => '<td>' + c + '</td>').join('') + '</tr>').join('');
+        return '<table class="md-table"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+      }
       if (/^#{2,4} /.test(lines[0]) && lines.length === 1) {
         return '<h4>' + inline(lines[0].replace(/^#+ /, '')) + '</h4>';
       }

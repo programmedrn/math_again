@@ -155,3 +155,8 @@ textarea { width: 100%; font: inherit; font-size: .95rem; padding: .6rem; border
   .box { padding: .7rem .75rem; }
   h1 { font-size: 1.4rem; }
 }
+
+/* 개념 설명 안의 표 */
+.md-table { border-collapse: collapse; margin: 0.6em 0; font-size: 0.95em; }
+.md-table th, .md-table td { border: 1px solid var(--line, #ccc); padding: 0.35em 0.8em; text-align: left; }
+.md-table th { background: var(--panel2, rgba(127,127,127,0.08)); }
